@@ -80,6 +80,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
+        CrashReporter.shared.install()
+        if let crash = CrashReporter.shared.takePrevious() {
+            LogUploader.shared.append("===== 上次启动的崩溃记录 =====")
+            for line in crash.split(separator: "\n") { LogUploader.shared.append(String(line)) }
+        }
         let controller = ReceiverViewController()
         receiverController = controller
         let navigation = UINavigationController(rootViewController: controller)
@@ -102,4 +107,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
         if let url = contexts.first?.url { receiverController?.handleProjectionURL(url) }
     }
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        LogUploader.shared.appendStamped("场景：App 回到前台")
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        LogUploader.shared.appendStamped("场景：App 失去焦点（即将进入后台）")
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        LogUploader.shared.appendStamped("场景：App 已进入后台")
+    }
+
 }

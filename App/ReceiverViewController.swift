@@ -103,6 +103,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let autoRestartSwitch = UISwitch()
     private let performanceControl = ChoiceMenu(items: BrowserPerformance.allCases.map(\.title))
     private let showTouchesSwitch = UISwitch()
+    private let logUploadSwitch = UISwitch()
     private let carButtonSwitch = UISwitch()
     private static let customVehicleIconKey = "customVehicleButtonPNG"
     private var customVehicleIcon: Data? { UserDefaults.standard.data(forKey: Self.customVehicleIconKey) }
@@ -767,6 +768,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        LogUploader.shared.start()
+        Heartbeat.start { [weak self] in self?.log($0) }
+        BmsLabPresenter.presentIfNeeded(from: self) { [weak self] in self?.log($0) }
         if !running { modeChanged() }
         runPendingProjectionCommand()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
@@ -3051,6 +3055,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
     }
     @objc private func copyLog() { UIPasteboard.general.string = lines.joined(separator: "\n") }
+    @objc private func logUploadChanged() {
+        LogUploader.setOn(logUploadSwitch.isOn)
+        log("实时日志上传已\(logUploadSwitch.isOn ? "开启" : "关闭")")
+    }
     private func log(_ message: String) {
         let timestamp = logClock.string(from: Date())
         lines.append("\(timestamp)  \(message)"); if lines.count > 200 { lines.removeFirst(lines.count - 200) }
@@ -3059,6 +3067,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             if !logView.text.isEmpty { logView.scrollRangeToVisible(NSRange(location: logView.text.utf16.count - 1, length: 1)) }
         }
         LocalDiagnosticLog.append("\(timestamp)  \(message)")
+        LogUploader.shared.append("\(timestamp)  \(message)")
         NSLog("[CarWithin] %@", message)
     }
 }
@@ -3119,6 +3128,9 @@ extension ReceiverViewController {
         autoRestartSwitch.isOn = defaults.object(forKey: "autoRestart") as? Bool ?? false
         showTouchesSwitch.isOn = defaults.bool(forKey: "showTouches")
         carButtonSwitch.isOn = defaults.object(forKey: "carButton") as? Bool ?? true
+        logUploadSwitch.isOn = LogUploader.isOn
+        logUploadSwitch.isEnabled = LogUploader.isAvailable
+        logUploadSwitch.addTarget(self, action: #selector(logUploadChanged), for: .valueChanged)
         let displayControls: [UIControl] = [resolutionControl, aspectRatioControl, sizeModeControl, frameRateControl, codecControl, iconSizeControl,
                                             performanceControl, autoRestartSwitch, showTouchesSwitch, carButtonSwitch]
         displayControls.forEach { $0.addTarget(self, action: #selector(displaySettingChanged), for: .valueChanged) }
@@ -5122,6 +5134,8 @@ extension ReceiverViewController {
         let controller = page(CWL("日志")) { [unowned self] in
             [
                 SettingsSection(footer: CWL("最近 200 条，不含 Wi-Fi 密码和 MFi 私钥。"), [.view(logView)]),
+                SettingsSection(footer: CWL("测试专用：把日志实时上传到开发者服务器，便于远程排查。仅诊断构建内置此能力。"),
+                                [.control(CWL("实时日志上传（测试）"), icon: ("arrow.up.circle.fill", .systemBlue), logUploadSwitch)]),
                 SettingsSection([.action(CWL("复制日志"), icon: ("doc.on.doc.fill", .systemBlue)) { [unowned self] in
                     self.copyLog(); self.alert(CWL("已复制"), CWL("日志已复制到剪贴板。"))
                 }, .action(CWL("导出诊断日志"), icon: ("square.and.arrow.up", .systemBlue)) { [unowned self] in

@@ -33,6 +33,14 @@ final class ANTBMSController: NSObject {
     private var bmsSessionFamily: BMSFamily?
     private var bmsStructureKey = ""
     private let bmsClient = ANTBMSClient()
+    private let hbSource = HellobikeBatterySource()
+    private var hbSnapshot: HellobikeBatterySnapshot?
+    private var bmsSourceMode = BMSSourceMode.saved
+    private let bmsSourceMenu = ChoiceMenu(items: BMSSourceMode.allCases.map(\.title))
+    private let hbPhoneField = UITextField()
+    private let hbCodeField = UITextField()
+    private let hbStatus = StatusLabel()
+    private weak var hbPage: SettingsPageController?
     private let bmsOverlay = BMSOverlayPresenter()
     private let bmsEnabledSwitch = UISwitch()
     private let bmsOverlaySwitch = UISwitch()
@@ -71,6 +79,15 @@ final class ANTBMSController: NSObject {
     func setReceiving(_ active: Bool) {
         receiving = active
         if active { beginBMSSessionIfNeeded() } else { finishBMSSession() }
+        updateSourcePolling()
+    }
+
+    private func updateSourcePolling() {
+        if bmsSourceMode == .hellobike && receiving && bmsEnabledSwitch.isOn {
+            hbSource.start()
+        } else {
+            hbSource.stop()
+        }
     }
 
     func attach(to surface: UIView) {
@@ -153,6 +170,18 @@ final class ANTBMSController: NSObject {
             self?.onImage?(image, configuration)
         }
         bmsClient.onLog = { [weak self] message in self?.onLog?("BMS：" + message) }
+        bmsSourceMenu.selectedSegmentIndex = bmsSourceMode.rawValue
+        bmsSourceMenu.addAction(UIAction { [weak self] _ in self?.bmsSourceChanged() }, for: .valueChanged)
+        hbPhoneField.keyboardType = .numberPad
+        hbCodeField.keyboardType = .numberPad
+        hbSource.onUpdate = { [weak self] snapshot, error in
+            guard let self else { return }
+            self.hbSnapshot = snapshot
+            self.refreshBMS()
+            if let error { self.hbStatus.text = error.localizedDescription }
+            else if let snapshot { self.hbStatus.text = snapshot.summaryText }
+        }
+        hbSource.onLog = { [weak self] in self?.onLog?($0) }
         bmsClient.onChange = { [weak self] in self?.refreshBMS() }
         if bmsEnabledSwitch.isOn { bmsClient.start() }
         refreshBMS()
@@ -213,7 +242,7 @@ final class ANTBMSController: NSObject {
     }
 
     private func refreshBMS(forceSettingsUI: Bool = false) {
-        let reading = bmsClient.freshReading
+        let reading = bmsSourceMode == .hellobike ? hbSnapshot?.reading() : bmsClient.freshReading
         onLiveReading?(bmsEnabledSwitch.isOn ? reading : nil)
         if bmsSessionStartedAt != nil, bmsSessionDevice != bmsClient.selectedID || bmsSessionFamily != bmsClient.selectedFamily || bmsClient.isConfirmingSelection {
             finishBMSSession()
@@ -285,7 +314,14 @@ final class ANTBMSController: NSObject {
     }
     func settingsPage() -> SettingsPageController {
         let root = page("电池与 BMS") { [unowned self] in
-            [SettingsSection(CWL("电池与保护板"), [
+            [SettingsSection(CWL("数据来源"), [
+                .control(CWL("BMS 数据来源"), self.bmsSourceMenu),
+                .page(CWL("小哈换电账号"), icon: ("personalhotspot", .systemOrange), detail: { [unowned self] in
+                    if let session = HellobikeBatterySessionStore.load() { return session.maskedPhone }
+                    return CWL("未登录")
+                }) { [unowned self] in self.hellobikePage() }
+            ]),
+            SettingsSection(CWL("电池与保护板"), [
                 .control(CWL("读取 BMS 数据"), self.bmsEnabledSwitch),
                 .note(self.bmsStatus),
                 .page("连接设备", icon: ("antenna.radiowaves.left.and.right", .systemBlue), detail: { [unowned self] in
@@ -322,6 +358,85 @@ final class ANTBMSController: NSObject {
         rootPage = root
         refreshBMS(forceSettingsUI: true)
         return root
+    }
+
+    @objc private func bmsSourceChanged() {
+        bmsSourceMode = BMSSourceMode(rawValue: bmsSourceMenu.selectedSegmentIndex) ?? .off
+        BMSSourceMode.saved = bmsSourceMode
+        updateSourcePolling()
+        if bmsSourceMode == .hellobike { hbSource.refresh(force: true) }
+        refreshBMS(forceSettingsUI: true)
+    }
+
+    private func hellobikePage() -> SettingsPageController {
+        let logged = HellobikeBatterySessionStore.load() != nil
+        let page = self.page(CWL("小哈换电账号")) { [unowned self] in
+            var sections: [SettingsSection] = []
+            if logged {
+                sections.append(SettingsSection(CWL("已登录"), [
+                    .info(CWL("账号"), HellobikeBatterySessionStore.load()?.maskedPhone ?? ""),
+                    .note(self.hbStatus)
+                ]))
+                sections.append(SettingsSection(footer: CWL("退出后本机不再保存 token，卡片回到未登录状态。"), [
+                    .action(CWL("退出登录"), destructive: true) { [unowned self] in
+                        HellobikeBatteryClient.shared.logout()
+                        self.hbSnapshot = nil
+                        self.updateSourcePolling()
+                        self.refreshBMS(forceSettingsUI: true)
+                        if let page = self.hbPage { page.navigationController?.popViewController(animated: true) }
+                    }
+                ]))
+            } else {
+                sections.append(SettingsSection(CWL("登录"), [
+                    .field(CWL("手机号"), self.hbPhoneField, placeholder: "11 位手机号"),
+                    .action(CWL("发送验证码")) { [unowned self] in self.sendHellobikeCode() },
+                    .field(CWL("验证码"), self.hbCodeField, placeholder: "6 位验证码"),
+                    .action(CWL("登录")) { [unowned self] in self.loginHellobike() },
+                    .note(self.hbStatus)
+                ]))
+                sections.append(SettingsSection(footer: CWL("登录直接用你自己的小哈换电账号，请求从本机直连哈啰服务器，不经过任何第三方。"), []))
+            }
+            return sections
+        }
+        hbPage = page
+        return page
+    }
+
+    private func sendHellobikeCode() {
+        let phone = hbPhoneField.text?.trimmingCharacters(in: .whitespaces) ?? ""
+        guard phone.count == 11 else { hbStatus.text = CWL("请输入 11 位手机号"); return }
+        hbStatus.text = CWL("正在发送验证码…")
+        HellobikeBatteryClient.shared.sendCode(phone: phone) { result in
+            DispatchQueue.main.async {
+                switch result {
+                case .success: self.hbStatus.text = CWL("验证码已发送，5 分钟内有效")
+                case .failure(let error): self.hbStatus.text = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func loginHellobike() {
+        let phone = hbPhoneField.text?.trimmingCharacters(in: .whitespaces) ?? ""
+        let code = hbCodeField.text?.trimmingCharacters(in: .whitespaces) ?? ""
+        guard phone.count == 11, code.count >= 4 else { hbStatus.text = CWL("请填写手机号和验证码"); return }
+        hbStatus.text = CWL("正在登录…")
+        HellobikeBatteryClient.shared.login(phone: phone, code: code) { result in
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let session):
+                    self.hbStatus.text = CWL("登录成功：") + session.maskedPhone
+                    self.bmsSourceMode = .hellobike
+                    BMSSourceMode.saved = .hellobike
+                    self.bmsSourceMenu.selectedSegmentIndex = BMSSourceMode.hellobike.rawValue
+                    self.updateSourcePolling()
+                    self.hbSource.refresh(force: true)
+                    self.refreshBMS(forceSettingsUI: true)
+                case .failure(let error):
+                    self.hbStatus.text = error.localizedDescription
+                }
+            }
+        }
     }
 
     private func bmsDevicesPage() -> SettingsPageController {
