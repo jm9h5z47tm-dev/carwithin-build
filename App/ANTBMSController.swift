@@ -319,16 +319,14 @@ final class ANTBMSController: NSObject {
     func settingsPage() -> SettingsPageController {
         let root = page("电池与 BMS") { [unowned self] in
             var sections: [SettingsSection] = []
-            sections.append(SettingsSection(CWL("数据来源"), footer: CWL("「换电」使用小哈换电云端数据，与保护板/电量计互斥。")) { [unowned self] in
-                if self.bmsSourceMode == .hellobike {
-                    return [SettingsRow.control(CWL("数据来源"), self.bmsSourceMenu),
-                            .page(CWL("小哈换电账号"), icon: ("personalhotspot", .systemOrange), detail: { [unowned self] in
-                                if let session = HellobikeBatterySessionStore.load() { return session.maskedPhone }
-                                return CWL("未登录")
-                            }) { [unowned self] in self.hellobikePage() }]
-                }
-                return [SettingsRow.control(CWL("数据来源"), self.bmsSourceMenu)]
-            }())
+            var sourceRows: [SettingsRow] = [.control(CWL("数据来源"), self.bmsSourceMenu)]
+            if self.bmsSourceMode == .hellobike {
+                sourceRows.append(.page(CWL("小哈换电账号"), icon: ("personalhotspot", .systemOrange), detail: { [unowned self] in
+                    if let session = HellobikeBatterySessionStore.load() { return session.maskedPhone }
+                    return CWL("未登录")
+                }) { [unowned self] in self.hellobikePage() })
+            }
+            sections.append(SettingsSection(CWL("数据来源"), footer: CWL("「换电」使用小哈换电云端数据，与保护板/电量计互斥。"), sourceRows))
             if self.bmsSourceMode != .hellobike {
                 sections.append(SettingsSection(CWL("电池与保护板"), [
                     .control(CWL("读取 BMS 数据"), self.bmsEnabledSwitch),
