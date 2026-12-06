@@ -525,6 +525,13 @@ enum BMSSourceMode: Int, CaseIterable {
         }
     }
 
+    /// 设置页「数据来源」只暴露这三项；`.bleBroadcast` 暂不在菜单中展示。
+    static let menuItems: [BMSSourceMode] = [.off, .onboard, .hellobike]
+
+    static func menuIndex(for mode: BMSSourceMode) -> Int {
+        menuItems.firstIndex(of: mode) ?? 0
+    }
+
     static let defaultsKey = "bmsSourceMode"
 
     static var saved: BMSSourceMode {

@@ -173,6 +173,7 @@ public final class BMSReadOnlyProtocol {
         let b = [UInt8](data)
         switch family {
         case .xiaoha: return false
+        case .hellobikeCloud: return false
         case .dl: return BMSDLSession.permitsHandshake(data)
         case .ant: return data == ANTBMSProtocol.realtimeRequest || data == ANTBMSProtocol.legacyRealtimeRequest
         case .jbd:
