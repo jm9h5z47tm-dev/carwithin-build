@@ -9,6 +9,8 @@ final class BMSCardPreviewView: UIView, UIGestureRecognizerDelegate {
     private var dragStart: ANTBMSCardConfiguration.Anchor?
     var configuration = ANTBMSCardConfiguration() { didSet { setNeedsDisplay() } }
     var image: CGImage? { didSet { setNeedsDisplay() } }
+    /// 云端换电等数据源在「无实时读数」时用专属示例，避免显示保护板示例。
+    var exampleOverride: ANTBMSReading? { didSet { setNeedsDisplay() } }
     var videoAspectRatio: CGFloat = 848 / 480 {
         didSet {
             guard videoAspectRatio != oldValue else { return }
@@ -26,7 +28,7 @@ final class BMSCardPreviewView: UIView, UIGestureRecognizerDelegate {
     func update(reading: ANTBMSReading?, configuration: ANTBMSCardConfiguration, aspectRatio: CGFloat, family: BMSFamily? = nil) {
         if !dragging, self.configuration != configuration { self.configuration = configuration }
         videoAspectRatio = aspectRatio
-        var previewReading = reading ?? Self.example
+        var previewReading = reading ?? exampleOverride ?? Self.example
         if reading == nil, let family { previewReading.family = family }
         let text = configuration.lines(for: previewReading)
         if renderedText != text || renderedState != previewReading.stateCode || renderedHasState != previewReading.available.contains("state") || renderedConfiguration?.fields != configuration.fields || renderedConfiguration?.style != configuration.style || renderedConfiguration?.background != configuration.background {

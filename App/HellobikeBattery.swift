@@ -95,7 +95,11 @@ struct HellobikeBatterySnapshot {
 
     /// Map the cloud snapshot onto the BMS card model so the existing renderer can draw it.
     func reading() -> ANTBMSReading {
-        var available: Set<String> = ["voltage", "current", "power", "charge"]
+        var available: Set<String> = ["voltage", "current", "power", "charge", "state"]
+        if !cellVoltages.isEmpty { available.insert("cellDelta") }
+        if !temperatures.isEmpty { available.insert("temperature") }
+        if mosTemperature != nil { available.insert("mosTemperature") }
+        if deadline != nil { available.insert("deadline") }
         var extra: [String: String] = [:]
         if !batteryType.isEmpty { extra["型号"] = batteryType }
         extra["电池"] = batteryNo
