@@ -100,6 +100,8 @@ extension ANTBMSCardConfiguration.Field {
             let summary = text(reading)
             return (String(summary.dropLast(2)), "Ah")
         case .capacity: return (available.contains("capacity") ? String(format: "%.2f", reading.capacityAh) : "--", "Ah")
+        case .mosTemperature: return (reading.mosTemperature.map { String(format: "%.0f", $0) } ?? "--", "°C")
+        case .deadline: return (reading.extraDetails["到期"] ?? "--", "")
         case .remaining: return (available.contains("remaining") ? String(format: "%.2f", reading.remainingAh) : "--", "Ah")
         case .temperature: return (reading.maximumTemperature.map { String(format: "%.0f", $0) } ?? "--", "°C")
         case .cellDelta: return (reading.cellDelta.map { String(format: "%.0f", $0 * 1000) } ?? "--", "mV")
