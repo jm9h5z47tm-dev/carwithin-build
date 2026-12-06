@@ -168,7 +168,7 @@ public final class BMSReadOnlyProtocol {
         case .tianpower:
             command = step == 1 ? 0x84 : 0x83
             bytes = [0x55, 4, UInt8(command), 0xaa]
-        case .dl, .xiaoha: return nil // DL is handled by its session; Xiaoha never sends GATT requests.
+        case .dl, .xiaoha, .hellobikeCloud: return nil // DL is handled by its session; Xiaoha/cloud never send GATT requests.
         }
         guard Self.permits(Data(bytes), family: family) else { halted = true; error = "只读命令校验失败"; return nil }
         pending = command; sentAt = now; nextAt = now + (family == .ant ? 1 : 0.3)
