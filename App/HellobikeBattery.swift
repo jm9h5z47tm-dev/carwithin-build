@@ -31,8 +31,19 @@ final class HellobikeBatterySession: Codable {
 enum HellobikeBatterySessionStore {
     private static let service = "CarWithin.HellobikeBattery"
     private static let account = "session"
+    /// 重新簽名安裝（Sideloadly 每次換簽名身分）後 Keychain 存取組會失效，
+    /// 用 UserDefaults 鏡像做回退，避免每次裝新包都要重新登錄。
+    private static let mirrorKey = "hellobikeSessionMirror"
 
     static func load() -> HellobikeBatterySession? {
+        if let session = keychainLoad() { return session }
+        guard let data = UserDefaults.standard.data(forKey: mirrorKey),
+              let session = try? JSONDecoder().decode(HellobikeBatterySession.self, from: data) else { return nil }
+        save(session)
+        return session
+    }
+
+    private static func keychainLoad() -> HellobikeBatterySession? {
         var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: service,
                                     kSecAttrAccount as String: account,
@@ -48,16 +59,22 @@ enum HellobikeBatterySessionStore {
 
     static func save(_ session: HellobikeBatterySession) {
         guard let data = try? JSONEncoder().encode(session) else { return }
-        delete()
+        deleteKeychainOnly()
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: service,
                                     kSecAttrAccount as String: account,
                                     kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
                                     kSecValueData as String: data]
         SecItemAdd(query as CFDictionary, nil)
+        UserDefaults.standard.set(data, forKey: mirrorKey)
     }
 
     static func delete() {
+        deleteKeychainOnly()
+        UserDefaults.standard.removeObject(forKey: mirrorKey)
+    }
+
+    private static func deleteKeychainOnly() {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: service,
                                     kSecAttrAccount as String: account]

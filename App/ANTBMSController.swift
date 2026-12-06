@@ -57,6 +57,7 @@ final class ANTBMSController: NSObject {
     private let bmsStatus = StatusLabel()
     private let bmsDetails = StatusLabel()
     private let bmsLiveSummary = BMSLiveSummaryView()
+    private let bmsLiveSyncLabel = UILabel()
     private weak var bmsDevicePage: SettingsPageController?
     private var bmsDeviceList: [BMSScanResults.Device] = []
 
@@ -245,6 +246,44 @@ final class ANTBMSController: NSObject {
         saveBMSCardConfiguration()
     }
 
+    private func liveSyncText() -> String {
+        if bmsSourceMode == .hellobike {
+            guard HellobikeBatterySessionStore.load() != nil else { return CWL("未登录：请先打开「小哈换电账号」登录") }
+            guard let snapshot = hbSnapshot else { return CWL("等待云端数据…") }
+            let clock = DateFormatter(); clock.dateFormat = "HH:mm:ss"
+            let short = DateFormatter(); short.dateFormat = "MM-dd HH:mm"
+            var text = CWL("上次更新 ") + clock.string(from: snapshot.fetchedAt)
+                + CWL(" · 电池上报 ") + short.string(from: snapshot.reportTime)
+            if let error = hbSource.lastError { text += " · " + error.localizedDescription }
+            return text
+        }
+        if bmsSourceMode == .onboard {
+            return bmsClient.status
+        }
+        return CWL("数据来源已关闭")
+    }
+
+    @objc private func refreshBMSNow() {
+        switch bmsSourceMode {
+        case .hellobike:
+            guard HellobikeBatterySessionStore.load() != nil else {
+                alert(CWL("尚未登录"), CWL("请先在「小哈换电账号」用手机号登录。"))
+                return
+            }
+            hbSource.refresh(force: true)
+        case .onboard:
+            guard receiving else {
+                alert(CWL("需要投屏"), CWL("投屏启动后才能读取保护板数据。"))
+                return
+            }
+            beginBMSSessionIfNeeded()
+        case .off, .bleBroadcast:
+            alert(CWL("数据来源未启用"), CWL("请先在「数据来源」选择保护板/电量计或换电。"))
+            return
+        }
+        bmsLiveSyncLabel.text = CWL("正在更新…")
+    }
+
     private func refreshBMS(forceSettingsUI: Bool = false) {
         let reading = bmsSourceMode == .hellobike ? hbSnapshot?.reading() : bmsClient.freshReading
         onLiveReading?(bmsEnabledSwitch.isOn ? reading : nil)
@@ -277,6 +316,7 @@ final class ANTBMSController: NSObject {
         bmsStatus.text = bmsEnabledSwitch.isOn ? bmsClient.status : CWL("BMS 读取已关闭")
         bmsLiveSummary.setFields(liveFields)
         bmsLiveSummary.update(reading, visibleFields: bmsClient.selectedFamily == .xiaoha ? [.charge] : nil)
+        bmsLiveSyncLabel.text = liveSyncText()
         if let reading {
             let card = ANTBMSCardConfiguration().fields.map { $0.title + " " + $0.text(reading) }.joined(separator: " · ")
             let temperature = reading.maximumTemperature.map { String(format: "%.0f°C", $0) } ?? "--"
@@ -370,7 +410,11 @@ final class ANTBMSController: NSObject {
             sections.append(SettingsSection(CWL("数据显示"), [
                 .control(CWL("在悬浮窗显示 BMS"), icon: ("rectangle.topthird.inset.filled", .systemBlue), self.bmsOverlaySwitch)
             ] + (self.liveActivityRows?() ?? [])))
-            sections.append(SettingsSection("实时电池", footer: self.liveFooterText(), [.view(self.bmsLiveSummary)]))
+            sections.append(SettingsSection("实时电池", footer: self.liveFooterText(), [
+                .view(self.bmsLiveSummary),
+                .note(self.bmsLiveSyncLabel),
+                .action(CWL("立即更新"), icon: ("arrow.clockwise", .systemBlue)) { [unowned self] in self.refreshBMSNow() }
+            ]))
             sections.append(SettingsSection("显示与记录", [
                 .page(CWL("板型与支持范围"), icon: ("cpu", .systemBlue), detail: { [unowned self] in
                     self.bmsSourceMode == .hellobike ? CWL("小哈换电（云端）") : self.bmsClient.selectedFamily.title
@@ -387,6 +431,12 @@ final class ANTBMSController: NSObject {
             ]))
             return sections
         }
+        root.onAppear = { [weak self] in
+            guard let self else { return }
+            if self.bmsSourceMode == .hellobike, self.hbSource.isActive {
+                self.hbSource.refreshIfStale()
+            }
+        }
         root.onLeave = { [weak self, weak root] in
             guard let self, let root, root.navigationController?.presentingViewController == nil,
                   self.bmsClient.isConfirmingSelection else { return }
@@ -394,6 +444,9 @@ final class ANTBMSController: NSObject {
             if self.receiving { self.beginBMSSessionIfNeeded() }
         }
         rootPage = root
+        if bmsSourceMode == .hellobike, HellobikeBatterySessionStore.load() != nil, !hbSource.isActive {
+            hbSource.start()
+        }
         refreshBMS(forceSettingsUI: true)
         return root
     }
