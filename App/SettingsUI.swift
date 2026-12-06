@@ -169,6 +169,8 @@ struct SettingsRow {
     var checked: (() -> Bool)?
     var onDelete: (() -> Void)?
     var subtitle: (() -> String?)?
+    /// nil 或 true 表示可点；false 时整行变灰且不响应点击。
+    var isEnabled: (() -> Bool)?
 
     static func page(_ title: String, icon: (String, UIColor)? = nil, detail: (() -> String?)? = nil, _ make: @escaping () -> UIViewController) -> Self {
         SettingsRow(title: title, icon: icon, detail: detail, kind: .page(make))
@@ -333,6 +335,12 @@ final class SettingsPageController: UITableViewController {
             }
             if let icon = row.icon { content.image = SettingsIcon.image(icon.symbol, icon.color) }
             if row.destructive { content.textProperties.color = .systemRed }
+            let enabled = row.isEnabled?() ?? true
+            if !enabled {
+                content.textProperties.color = .tertiaryLabel
+                content.secondaryTextProperties.color = .tertiaryLabel
+                cell.selectionStyle = .none
+            }
             switch row.kind {
             case .page:
                 cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
@@ -365,6 +373,7 @@ final class SettingsPageController: UITableViewController {
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         let row = sections[indexPath.section].rows[indexPath.row]
+        guard row.isEnabled?() ?? true else { return }
         switch row.kind {
         case .page(let make):
             view.endEditing(true)

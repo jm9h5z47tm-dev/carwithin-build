@@ -3,20 +3,30 @@ import Foundation
 /// Selected support levels follow maibms 6bbb5d6 (2026-11-20); identification is not protocol validation.
 public enum BMSFamily: String, CaseIterable, Codable {
     case ant, yanyang, jikong, lanbao, jbd, luxing, dl, xiaoha, daly, tianpower
+    /// 云端换电（无 BLE 设备，数据来自 Hellobike 服务器）
+    case hellobikeCloud
     public var requiresTrial: Bool { self == .daly || self == .tianpower }
     public enum Category: String, CaseIterable {
-        case protectionBoard, meter
-        public var title: String { self == .protectionBoard ? CWL("保护板") : CWL("电量计") }
+        case protectionBoard, meter, swap
+        public var title: String {
+            switch self {
+            case .protectionBoard: return CWL("保护板")
+            case .meter: return CWL("电量计")
+            case .swap: return CWL("换电")
+            }
+        }
         public var families: [BMSFamily] {
             switch self {
             case .protectionBoard: [.ant, .jikong, .yanyang, .jbd, .daly, .tianpower, .xiaoha]
             case .meter: [.lanbao, .luxing, .dl]
+            case .swap: [.hellobikeCloud]
             }
         }
     }
     public var category: Category {
         switch self {
         case .lanbao, .luxing, .dl: .meter
+        case .hellobikeCloud: .swap
         default: .protectionBoard
         }
     }
@@ -32,6 +42,7 @@ public enum BMSFamily: String, CaseIterable, Codable {
         case .daly: return CWL("达锂 / 百衡保护板（实验）")
         case .tianpower: return CWL("天邦达保护板（实验）")
         case .xiaoha: return CWL("小哈锂电（广播电量）")
+        case .hellobikeCloud: return CWL("小哈换电（云端）")
         }
     }
     public var shortName: String {
@@ -46,6 +57,7 @@ public enum BMSFamily: String, CaseIterable, Codable {
         case .daly: CWL("达锂")
         case .tianpower: CWL("天邦达")
         case .xiaoha: CWL("小哈")
+        case .hellobikeCloud: CWL("小哈换电")
         }
     }
     public var protocolDescription: String {
@@ -60,9 +72,10 @@ public enum BMSFamily: String, CaseIterable, Codable {
         case .daly: "Daly / 100Balance · D2 / 81 / A5"
         case .tianpower: "TianPower · FF00 / 83 / 84"
         case .xiaoha: "HBB 名称广播电量"
+        case .hellobikeCloud: "Hellobike 云端 API · 手机号登录"
         }
     }
-    public var supportsGATT: Bool { self != .xiaoha }
+    public var supportsGATT: Bool { self != .xiaoha && self != .hellobikeCloud }
     public var supportDescription: String {
         switch self {
         case .ant: return CWL("依次尝试 ANT 蓝牙通道，收到校验有效的实时帧后显示读数。")
@@ -74,6 +87,7 @@ public enum BMSFamily: String, CaseIterable, Codable {
         case .daly: return CWL("只读实验档。依次尝试达锂 D2、81 和经典 A5，读取总压、电流和电量。单体与温度依协议提供。请与原厂 App 核对后再保存。")
         case .tianpower: return CWL("只读实验档。读取天邦达电量、电压、电流、温度和容量。与嘉佰达共用蓝牙服务，请按实际板型选择并核对读数。")
         case .xiaoha: return CWL("仅 HBB…SOCxxx 广播电量；没有已确认的 GATT 直连协议。仅显示电量，不提供总压、电流、容量、温度或单体。后台广播更新受 iOS 限制，超时清空旧值。")
+        case .hellobikeCloud: return CWL("云端数据源：用小哈换电账号登录后从 Hellobike 服务器读取，不连接 BLE。与保护板、电量计互斥。")
         case .jbd: return CWL("经典 DD 只读；需要登录的模块可填写自己的密码与真实 MAC，不修改设备密码。")
         }
     }

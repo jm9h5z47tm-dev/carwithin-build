@@ -187,6 +187,7 @@ public final class BMSReadOnlyProtocol {
         case .daly: return Self.dalyQueries.contains(b)
         case .tianpower: return b == [0x55,4,0x83,0xaa] || b == [0x55,4,0x84,0xaa]
         case .xiaoha: return false
+        case .hellobikeCloud: return false
         case .dl: return BMSDLSession.permitsHandshake(data)
         case .ant: return data == ANTBMSProtocol.realtimeRequest || data == ANTBMSProtocol.legacyRealtimeRequest
         case .jbd:
