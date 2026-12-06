@@ -76,7 +76,7 @@ enum HellobikeBatterySessionStore {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: service,
                                     kSecAttrAccount as String: account,
-                                    kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
                                     kSecValueData as String: data]
         SecItemAdd(query as CFDictionary, nil)
         UserDefaults.standard.set(data, forKey: mirrorKey)
@@ -553,8 +553,14 @@ final class HellobikeBatterySource {
                     self.failures += 1
                     self.lastError = error
                     if error.needsRelogin {
-                        self.stop()
-                        self.onLog?("小哈电池：\(error.localizedDescription)")
+                        if HellobikeBatterySessionStore.load() != nil {
+                            self.stop()
+                            self.onLog?("小哈电池：\(error.localizedDescription)")
+                        } else {
+                            // 设备锁屏时 Keychain 可能不可读；这不是真的登出，稍后重试即可。
+                            self.suspendedUntil = Date().addingTimeInterval(60)
+                            self.onLog?("小哈电池：登录状态暂时不可读（可能锁屏），60 秒后重试")
+                        }
                     } else if self.failures >= 3 {
                         self.suspendedUntil = Date().addingTimeInterval(600)
                         self.onLog?("小哈电池：连续失败 \(self.failures) 次，暂停 10 分钟")
