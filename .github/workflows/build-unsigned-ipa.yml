@@ -1,0 +1,35 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Xcode project
+        run: python3 Tools/generate_project.py
+
+      - name: Build
+        run: |
+          xcodebuild -project TDSCarKit.xcodeproj -target TDSCarKit \
+            -configuration Release -sdk iphoneos -arch arm64 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos" build
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/TDSCarKit.app Payload/
+          zip -qry CarWithin-unsigned.ipa Payload
+          ls -l CarWithin-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CarWithin-unsigned-ipa
+          path: CarWithin-unsigned.ipa
+          retention-days: 7

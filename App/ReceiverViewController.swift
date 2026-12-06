@@ -105,6 +105,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let autoRestartSwitch = UISwitch()
     private let performanceControl = ChoiceMenu(items: BrowserPerformance.allCases.map(\.title))
     private let showTouchesSwitch = UISwitch()
+    private let logUploadSwitch = UISwitch()
     private let carButtonSwitch = UISwitch()
     private static let customVehicleIconKey = "customVehicleButtonPNG"
     private var customVehicleIcon: Data? { UserDefaults.standard.data(forKey: Self.customVehicleIconKey) }
@@ -359,7 +360,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var startupHintGeneration = UUID()
     private let connectionHelp = UILabel()
     private let logView = UITextView()
-    private let debugModeSwitch = UISwitch()
     private let videoSurface = H264Surface()
     private let inlineVideoContainer = UIView()
     private var inlineVideoConstraints: [NSLayoutConstraint] = []
@@ -489,7 +489,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             case .sundiroNS125LA: return .sundiroNS125LA
             case .ns150gx25: return .ns150gx25
             case .wuyangNWG150: return .wuyangNWG150
-            case .nwt150Pro2025: return .nwt150Pro2025
             case .zongshenRT150E: return .zongshenRT150E
             case .kove650: return .kove650
             case .qjSaisai600RS: return .qjSaisai600RS
@@ -783,6 +782,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        LogUploader.shared.start()
+        Heartbeat.start { [weak self] in self?.log($0) }
+        BmsLabPresenter.presentIfNeeded(from: self) { [weak self] in self?.log($0) }
         if !running { modeChanged() }
         runPendingProjectionCommand()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
@@ -806,7 +808,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 "display": displayPage, "screens": screensPage, "wifi": wifiPage, "presets": presetsPage,
                 "vehicle": vehiclePage, "sound": soundPage, "output": headUnitPage,
                 "tailing": { [unowned self] in self.headUnitOutput.selectedSegmentIndex = HeadUnitOutput.tailing.menuIndex; self.refreshVideoOutputSummary(); return self.headUnitPage() },
-                "web": headUnitPage, "log": logPage, "debug": debugModePage, "lab": diagnosticsPage, "about": aboutPage,
+                "web": headUnitPage, "log": logPage, "lab": diagnosticsPage, "about": aboutPage,
                 "usage": usagePage, "updates": aboutPage, "https": httpsSettingsPage,
                 "thanks": { ContributionsViewController() }, "support": { DeveloperSupportViewController(openAlipayOnEntry: false) }, "support-auto": { DeveloperSupportViewController() },
                 "support-info": { SupportInformationViewController() }]
@@ -1395,6 +1397,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         #elseif targetEnvironment(simulator)
         log(CWL("模拟器无法验证蓝牙和 CoreAccessories 真机能力"))
         #else
+        if let tag = Bundle.main.object(forInfoDictionaryKey: "CWBuildTag") as? String {
+            log(CWL("构建标记：{1}", [tag]))
+        }
         log(CWL("正在 iPhone/iPad 真机上运行"))
         #endif
         NotificationCenter.default.addObserver(self, selector: #selector(willResignActive), name: UIApplication.willResignActiveNotification, object: nil)
@@ -1497,11 +1502,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             return DisplayPlan(width: 800, height: 400, fps: 30, codec: .h264, iconWidthMM: icon)
         }
         if let profile = outputMode.motorcycleProfile {
-            let icon = ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].widthMM
+            let baseIcon = ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].widthMM
+            // 800MT-X 为 7 寸竖屏，将横屏语义的图标宽度按比例折算为竖屏物理宽，避免 CarPlay 按 15 寸竖屏缩小图标与字号。
+            let icon = profile == .cfmoto800MTX
+                ? max(100, min(400, Int((Double(baseIcon) * Double(profile.width) / Double(profile.height)).rounded())))
+                : baseIcon
             let learned = profile.motoplaySourceCanvas(ssid: ssidField.text ?? "")
             return DisplayPlan(width: learned?.width ?? profile.width, height: learned?.height ?? profile.height,
-                               fps: 30, codec: .h264, iconWidthMM: icon)
-        }
+                               fps: 30, codec: .h264, iconWidthMM: icon)        }
         if let cfmoto = cfmotoProfile {
             let icon = ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].widthMM
             // 按偶数对齐：H.264 4:2:0 不接受 515 这样的奇数高度。
@@ -2740,8 +2748,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             return nil
         }
         guard !targets.isEmpty else { return nil }
-        if outputMode == .nwt150Pro2025,
-           !targets.allSatisfy({ $0 != local && TailingDiscovery.isOnSameSubnet(localIP: local, peerIP: $0) }) { return nil }
         return (local, targets, "\(outputMode.rawValue):\(local):\(targets.joined(separator: ","))",
                 outputMode.cfmoto ? .android : .iOS, ninebot, shouqu, easyConn)
     }
@@ -3133,17 +3139,24 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
 
     @objc private func copyLog() { UIPasteboard.general.string = lines.joined(separator: "\n") }
-    private func log(_ message: String) {
-        log(message, completion: nil)
+    @objc private func logUploadChanged() {
+        LogUploader.setOn(logUploadSwitch.isOn)
+        log("实时日志上传已\(logUploadSwitch.isOn ? "开启" : "关闭")")
     }
-    private func log(_ message: String, completion: (() -> Void)?) {
+    private func log(_ message: String) {
+        // 任何后台线程的日志都必须回到主线程，否则会触发「layout engine 在后台线程被修改」崩溃。
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.log(message) }
+            return
+        }
         let timestamp = logClock.string(from: Date())
         lines.append("\(timestamp)  \(message)"); if lines.count > 200 { lines.removeFirst(lines.count - 200) }
         if logView.window != nil {
             logView.text = lines.joined(separator: "\n")
             if !logView.text.isEmpty { logView.scrollRangeToVisible(NSRange(location: logView.text.utf16.count - 1, length: 1)) }
         }
-        LocalDiagnosticLog.append("\(timestamp)  \(message)", completion: completion)
+        LocalDiagnosticLog.append("\(timestamp)  \(message)")
+        LogUploader.shared.append("\(timestamp)  \(message)")
         NSLog("[CarWithin] %@", message)
     }
 }
@@ -3161,8 +3174,7 @@ extension ReceiverViewController {
             (CWL("春风"), [.cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto800MTX, .cfmoto450MT, .cfmoto450NK, .cfmoto675NK, .cfmoto800NKAdvanced, .cfmoto675SRR, .cfmoto500SR]),
             (CWL("首驱"), [.shouqu, .shouqu5, .shouqu5JPEG, .shouqu62]),
             (CWL("本田"), [.ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .nwt150Pro2025, .wuyangNWF150]),
-            (CWL("高金"), [.storr500]),
-            (CWL("赛科龙"), [.zongshenRT150E]),
+            (CWL("高金"), [.storr500]),            (CWL("赛科龙"), [.zongshenRT150E]),
             (CWL("豪爵"), [.ufr150vvl]),
             (CWL("张雪"), [.zxmoto820r, .zxmoto25, .zxmoto26]),
             (CWL("贝纳利"), [.benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .benelliTRK]), (CWL("无极"), [.vogeDS625X, .vogeDS800X, .vogeSR150C, .voge250RR]),
@@ -3178,8 +3190,6 @@ extension ReceiverViewController {
             control.isOn = automaticStartEnabled
             control.addTarget(self, action: #selector(instrumentAutoStartChanged(_:)), for: .valueChanged)
         }
-        debugModeSwitch.isOn = LocalDiagnosticLog.isDebugModeEnabled
-        debugModeSwitch.addTarget(self, action: #selector(debugModeChanged), for: .valueChanged)
         let defaults = UserDefaults.standard
         if !defaults.bool(forKey: "didApplyLeftHandDefaultV2") {
             defaults.set(false, forKey: "rightHandDrive"); defaults.set(true, forKey: "didApplyLeftHandDefaultV2")
@@ -3207,6 +3217,9 @@ extension ReceiverViewController {
         autoRestartSwitch.isOn = defaults.object(forKey: "autoRestart") as? Bool ?? false
         showTouchesSwitch.isOn = defaults.bool(forKey: "showTouches")
         carButtonSwitch.isOn = defaults.object(forKey: "carButton") as? Bool ?? true
+        logUploadSwitch.isOn = LogUploader.isOn
+        logUploadSwitch.isEnabled = LogUploader.isAvailable
+        logUploadSwitch.addTarget(self, action: #selector(logUploadChanged), for: .valueChanged)
         let displayControls: [UIControl] = [resolutionControl, aspectRatioControl, sizeModeControl, frameRateControl, codecControl, iconSizeControl,
                                             performanceControl, autoRestartSwitch, showTouchesSwitch, carButtonSwitch]
         displayControls.forEach { $0.addTarget(self, action: #selector(displaySettingChanged), for: .valueChanged) }
@@ -3689,6 +3702,36 @@ extension ReceiverViewController {
         }
     }
 
+    /// 扫描仪表（车辆）端开放的 TCP 端口，结果实时写入日志并上传。
+    private func startVehiclePortScan() {
+        // 仪表就是 Wi-Fi 热点网关；拿不到就用极核默认地址。
+        let local = ReceiverConfiguration.wifiIPv4Address() ?? ""
+        let host = (local.isEmpty ? nil : PxcConnection.gateway(for: local)) ?? "192.168.49.1"
+        let sheet = UIAlertController(
+            title: CWL("扫描车辆端口"),
+            message: CWL("将对 \(host) 扫描 1-65535 端口（约 2-4 分钟），发现的开放端口会实时写入日志并上传。扫描期间请保持 App 在前台。"),
+            preferredStyle: .alert
+        )
+        sheet.addAction(UIAlertAction(title: CWL("开始扫描"), style: .default) { [weak self] _ in
+            guard let self else { return }
+            self.log("端口扫描：手动触发 · 仪表 \(host)")
+            let panel = PortScanViewController(host: host) { [weak self] text in
+                self?.log(text)
+            }
+            (self.settingsNavigation ?? self).present(panel, animated: true)
+        })
+        sheet.addAction(UIAlertAction(title: CWL("取消"), style: .cancel))
+        // 设置页在导航控制器里，从 receiver 自身 present 会静默失败。
+        (settingsNavigation ?? self).present(sheet, animated: true)
+    }
+
+    /// 扫描/连接车辆 BLE（CFMOTO 服务 0xB354），dump 服务与通知帧。
+    private func startBleVehicleProbe() {
+        let panel = BleVehicleProbeViewController { [weak self] text in
+            self?.log(text)
+        }
+        (settingsNavigation ?? self).present(UINavigationController(rootViewController: panel), animated: true)    }
+
     private func alert(_ title: String, _ message: String) {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: CWL("好"), style: .default))
@@ -3890,9 +3933,7 @@ extension ReceiverViewController {
                     .page(CWL("请我喝杯咖啡"), icon: ("cup.and.saucer.fill", .systemOrange)) {
                         DeveloperSupportViewController()
                     },
-                    .page(CWL("诊断与实验"), icon: ("stethoscope", .systemTeal), detail: {
-                        LocalDiagnosticLog.isDebugModeEnabled ? CWL("调试模式已开启") : nil
-                    }) { [unowned self] in self.diagnosticsPage() },
+                    .page(CWL("诊断与实验"), icon: ("stethoscope", .systemTeal)) { [unowned self] in self.diagnosticsPage() },
                     .externalLink(CWL("反馈与建议"), icon: ("bubble.left.and.bubble.right.fill", .systemBlue)) {
                         UIApplication.shared.open(URL(string: "https://v.wjx.cn/vm/e5IX6eZ.aspx")!)
                     },
@@ -4239,7 +4280,7 @@ extension ReceiverViewController {
     }
 
     private func refreshHandlebarBluetooth() {
-        guard running, modeControl.selectedSegmentIndex == 1, outputMode != .zeehoAE6 else {
+        guard running, modeControl.selectedSegmentIndex == 1 else {
             handlebarBluetooth.stop(); return
         }
         handlebarBluetooth.update(
@@ -4252,7 +4293,23 @@ extension ReceiverViewController {
     private func handlebarPage() -> SettingsPageController {
         page(CWL("车把按键（实验）")) { [unowned self] in
             if outputMode == .zeehoAE6 {
-                return [SettingsSection(footer: CWL("当前档位使用极核仪表按键。上下键移动焦点，确认键选择，长按确认唤出 Siri。"), [])]
+                // AE6 Pro 的 2048×968 固件不透传仪表按键，但车把键仍可能以蓝牙 AVRCP
+                // （音量键 / 媒体键）到达手机；与仪表透传并行，谁先到用谁。
+                let volume = savedSwitch(handlebarPreference("volume")) { [weak self] _ in self?.refreshHandlebarBluetooth() }
+                let choices = HandlebarBluetoothControl.Mapping.allCases
+                let mappingKey = handlebarPreference("mapping")
+                let mapping = ChoiceMenu(items: choices.map(\.title), wrapsTitle: true)
+                mapping.selectedSegmentIndex = choices.firstIndex(of: handlebarMapping) ?? 0
+                mapping.addAction(UIAction { [weak self, weak mapping] _ in
+                    guard let mapping, choices.indices.contains(mapping.selectedSegmentIndex) else { return }
+                    UserDefaults.standard.set(choices[mapping.selectedSegmentIndex].rawValue, forKey: mappingKey)
+                    self?.refreshHandlebarBluetooth()
+                    self?.reloadVisibleSettings()
+                }, for: .valueChanged)
+                return [SettingsSection(headUnitOutput.selectedTitle, footer: CWL("车把键通常走蓝牙 AVRCP（音量键）。若仪表固件也透传按键，两条路径会同时生效。"), [
+                    .control(CWL("音量键控制"), icon: ("speaker.wave.2", .systemBlue), volume),
+                    .control(CWL("按键映射"), icon: ("checkmark.circle", .systemBlue), mapping),
+                ])]
             }
             let volume = savedSwitch(handlebarPreference("volume")) { [weak self] _ in self?.refreshHandlebarBluetooth() }
             let restore = savedSwitch(handlebarPreference("restoreVolume"), defaultValue: true) { [weak self] _ in
@@ -5272,25 +5329,27 @@ extension ReceiverViewController {
 
     fileprivate func logPage() -> SettingsPageController {
         let controller = page(CWL("日志")) { [unowned self] in
-            let debugEnabled = LocalDiagnosticLog.isDebugModeEnabled
-            let footer = debugEnabled
-                ? CWL("最近 200 条。调试模式已开启，可以查看和分享已存储的日志。")
-                : CWL("最近 200 条。调试模式已关闭，诊断日志仍可导出。")
-            return [
-                SettingsSection(footer: footer, [.view(logView)]),
-                SettingsSection([
-                    .action(CWL("复制日志"), icon: ("doc.on.doc.fill", .systemBlue)) { [unowned self] in
-                        self.copyLog(); self.alert(CWL("已复制"), CWL("日志已复制到剪贴板。"))
-                    },
-                    .action(CWL("导出诊断日志"), icon: ("square.and.arrow.up", .systemBlue)) { [unowned self] in
-                        self.exportOrShareSessionLogs()
-                    },
-                    .page(CWL("调试模式"), icon: ("ant.fill", .systemOrange), detail: {
-                        LocalDiagnosticLog.isDebugModeEnabled ? CWL("已开启") : CWL("已关闭")
-                    }) { [unowned self] in
-                        self.debugModePage()
+            [
+                SettingsSection(footer: CWL("最近 200 条，不含 Wi-Fi 密码和 MFi 私钥。"), [.view(logView)]),
+                SettingsSection(footer: CWL("测试专用：把日志实时上传到开发者服务器，便于远程排查。仅诊断构建内置此能力。"),
+                                [.control(CWL("实时日志上传（测试）"), icon: ("arrow.up.circle.fill", .systemBlue), logUploadSwitch)]),
+                SettingsSection([.action(CWL("扫描车辆端口"), icon: ("network", .systemPurple)) { [unowned self] in
+                    self.startVehiclePortScan()
+                }, .action(CWL("BLE 车辆探测"), icon: ("antenna.radiowaves.left.and.right", .systemTeal)) { [unowned self] in
+                    self.startBleVehicleProbe()
+                }, .action(CWL("复制日志"), icon: ("doc.on.doc.fill", .systemBlue)) { [unowned self] in
+                    self.copyLog(); self.alert(CWL("已复制"), CWL("日志已复制到剪贴板。"))
+                }, .action(CWL("导出诊断日志"), icon: ("square.and.arrow.up", .systemBlue)) { [unowned self] in
+                    LocalDiagnosticLog.export { [weak self] url in
+                        guard let self, let url else { return }
+                        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                        sheet.popoverPresentationController?.sourceView = self.view
+                        sheet.popoverPresentationController?.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1, height: 1)
+                        var presenter: UIViewController = self
+                        while let next = presenter.presentedViewController { presenter = next }
+                        presenter.present(sheet, animated: true)
                     }
-                ])
+                }])
             ]
         }
         logView.constraints.filter { $0.firstAttribute == .height }.forEach { $0.constant = 380 }
@@ -5438,14 +5497,6 @@ extension ReceiverViewController {
             String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
         }
         var rows: [SettingsRow] = [
-            .page(CWL("调试模式"), icon: ("ant.fill", .systemOrange), detail: {
-                let summary = LocalDiagnosticLog.storageSummary()
-                let state = LocalDiagnosticLog.isDebugModeEnabled ? CWL("已开启") : CWL("已关闭")
-                if summary.totalBytes > 0 {
-                    return "\(state) · \(DiagnosticLogStore.formatByteCount(summary.totalBytes))"
-                }
-                return state
-            }) { [unowned self] in self.debugModePage() },
             .page(CWL("日志"), icon: ("doc.text.fill", .systemGray)) { [unowned self] in self.logPage() }
         ]
         if supportsNinebotVehicle {
