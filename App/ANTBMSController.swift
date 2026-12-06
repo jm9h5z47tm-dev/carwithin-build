@@ -39,6 +39,8 @@ final class ANTBMSController: NSObject {
 
     /// 换电（云端）模式不需要「读取 BMS」开关：数据源本身就是云端。
     private var bmsDataEnabled: Bool { bmsSourceMode == .hellobike || bmsEnabledSwitch.isOn }
+    /// Throttles the one-line card diagnostic so a 60 s poll cannot flood the log.
+    private var lastCardLogKey: String?
     private let bmsSourceMenu = ChoiceMenu(items: BMSSourceMode.menuItems.map(\.title))
     private let hbPhoneField = UITextField()
     private let hbCodeField = UITextField()
@@ -309,6 +311,18 @@ final class ANTBMSController: NSObject {
         }
         bmsOverlay.update(enabled: bmsDataEnabled && bmsOverlaySwitch.isOn, reading: reading, status: bmsClient.status,
                           configuration: bmsCardConfiguration)
+        if bmsSourceMode == .hellobike, let reading {
+            let key = "\(reading.family.rawValue)-\(reading.voltage)-\(reading.stateOfCharge)"
+            if key != lastCardLogKey {
+                lastCardLogKey = key
+                let fields = bmsCardConfiguration.fields.map(\.title).joined(separator: ",")
+                onLog?("BMS 卡片：" + reading.family.shortName
+                       + String(format: " · SOC %d%% · %.2f V · 温度 %@ · 字段 %@",
+                                reading.stateOfCharge, reading.voltage,
+                                reading.temperatures.compactMap { $0 }.map { String(format: "%.0f", $0) }.joined(separator: "/"),
+                                fields))
+            }
+        }
         guard settingsVisible else { return }
         bmsPositionStatus.text = bmsCardConfiguration.customAnchor.map {
             String(format: "自定义位置 · 横向 %.0f%% · 纵向 %.0f%%", $0.x * 100, $0.y * 100)

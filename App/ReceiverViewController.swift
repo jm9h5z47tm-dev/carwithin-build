@@ -1376,6 +1376,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         #elseif targetEnvironment(simulator)
         log(CWL("模拟器无法验证蓝牙和 CoreAccessories 真机能力"))
         #else
+        if let tag = Bundle.main.object(forInfoDictionaryKey: "CWBuildTag") as? String {
+            log(CWL("构建标记：{1}", [tag]))
+        }
         log(CWL("正在 iPhone/iPad 真机上运行"))
         #endif
         NotificationCenter.default.addObserver(self, selector: #selector(willResignActive), name: UIApplication.willResignActiveNotification, object: nil)
