@@ -136,7 +136,7 @@ struct HellobikeBatterySnapshot {
         extra["上报"] = Self.timeFormatter.string(from: reportTime)
         if let deadline { extra["到期"] = Self.dateFormatter.string(from: deadline) }
         if let delta = cellDelta { extra["压差"] = String(format: "%.0f mV", delta * 1000) }
-        let reading = ANTBMSReading(voltage: voltage, current: current,
+        var reading = ANTBMSReading(voltage: voltage, current: current,
                              power: Int((voltage * current).rounded()),
                              stateOfCharge: stateOfCharge, stateOfHealth: nil,
                              stateCode: current > 0.3 ? 4 : (current < -0.3 ? 2 : 1),
