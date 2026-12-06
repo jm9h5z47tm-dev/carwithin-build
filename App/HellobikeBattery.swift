@@ -175,7 +175,7 @@ final class HellobikeBatteryClient {
     private let loginHost = "https://api.hellobike.com/api"
     private let aesKey = "0199bec97dfa5e0d"
     private let signSecret = "386a09ea946d46f1b4ca3b4e3df8de45"
-    private let userAgent = "哈啰/72685 CFNetwork/3896.300.31 Darwin/27.3.0"
+    private let userAgent = "HelloBike/72685 CFNetwork/3896.300.31 Darwin/27.3.0"
     private let systemCode = "63"
     /// 診斷日誌出口：由 ANTBMSController 接到 App 通用日誌（同時上傳伺服器）
     static var logHandler: ((String) -> Void)?
