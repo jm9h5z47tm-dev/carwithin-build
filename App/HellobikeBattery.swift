@@ -1,4 +1,17 @@
 import Foundation
+
+/// 小哈接口把数值都序列化成字符串（`"65.86"`、`"3.296/V"`），宽容解析。
+private func hbNumber(_ value: Any?) -> Double? {
+    switch value {
+    case let value as Double: return value
+    case let value as Int: return Double(value)
+    case let value as NSNumber: return value.doubleValue
+    case let value as String:
+        let head = value.components(separatedBy: "/").first ?? value
+        return Double(head.trimmingCharacters(in: .whitespaces))
+    default: return nil
+    }
+}
 import CommonCrypto
 import CryptoKit
 import Security
@@ -123,7 +136,7 @@ struct HellobikeBatterySnapshot {
         extra["上报"] = Self.timeFormatter.string(from: reportTime)
         if let deadline { extra["到期"] = Self.dateFormatter.string(from: deadline) }
         if let delta = cellDelta { extra["压差"] = String(format: "%.0f mV", delta * 1000) }
-        return ANTBMSReading(voltage: voltage, current: current,
+        let reading = ANTBMSReading(voltage: voltage, current: current,
                              power: Int((voltage * current).rounded()),
                              stateOfCharge: stateOfCharge, stateOfHealth: nil,
                              stateCode: current > 0.3 ? 4 : (current < -0.3 ? 2 : 1),
@@ -134,6 +147,8 @@ struct HellobikeBatterySnapshot {
                              protectionBits: 0, warningBits: 0,
                              available: available, reportedCellDelta: cellDelta,
                              extraDetails: extra)
+        reading.family = .hellobikeCloud
+        return reading
     }
 
     static let timeFormatter: DateFormatter = {
@@ -302,18 +317,18 @@ final class HellobikeBatteryClient {
         call("swp.li.user.battery.status", extra: ["batteryNo": batteryNo], session: session) { result in
             guard case .success(let json) = result,
                   let data = json["data"] as? [String: Any] else { completion(nil); return }
-            let cells = (data["cellVoltageList"] as? [Double]) ?? []
+            let cells = (data["cellVoltageList"] as? [Any])?.compactMap(hbNumber) ?? []
             let temps = [data["batteryTemperatureOne"], data["batteryTemperatureTwo"],
                          data["batteryTemperatureThree"], data["batteryTemperatureFour"]]
-                .compactMap { $0 as? Double }
-            let report = (data["reportTime"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
+                .compactMap(hbNumber)
+            let report = hbNumber(data["reportTime"]).map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
             let snapshot = HellobikeBatterySnapshot(batteryNo: batteryNo, batteryType: "",
                                                     stateOfCharge: 0,
-                                                    voltage: (data["voltage"] as? Double) ?? 0,
-                                                    current: (data["current"] as? Double) ?? 0,
+                                                    voltage: hbNumber(data["voltage"]) ?? 0,
+                                                    current: hbNumber(data["current"]) ?? 0,
                                                     cellVoltages: cells, temperatures: temps,
-                                                    environmentTemperature: data["envTemperature"] as? Double,
-                                                    mosTemperature: data["mosTemperature"] as? Double,
+                                                    environmentTemperature: hbNumber(data["envTemperature"]),
+                                                    mosTemperature: hbNumber(data["mosTemperature"]),
                                                     reportTime: report, deadline: nil, fetchedAt: Date())
             completion(snapshot)
         }

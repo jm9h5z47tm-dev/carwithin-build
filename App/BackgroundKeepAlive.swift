@@ -90,7 +90,16 @@ final class BackgroundKeepAlive {
         let ok = play(reason: reason)
         // Log the first few and then every 10th so a flapping session cannot flood the log.
         if restarts <= 3 || restarts % 10 == 0 {
-            onLog?(ok ? CWL("后台保持已恢复（{1}，第 {2} 次）", [String(describing: reason), String(describing: restarts)]) : CWL("后台保持恢复失败（{1}）", [String(describing: reason)]))
+            onLog?(ok ? CWL("后台保持已恢复（{1}，第 {2} 次）", [String(describing: reason), String(describing: restarts)]) : CWL("后台保持恢复失败（{1}），1 秒后重建会话重试", [String(describing: reason)]))
+        }
+        guard !ok else { return }
+        // A failed revive used to be final: iOS then suspended us and the dash dropped the
+        // mirror session. Rebuild the audio session and try again instead of giving up.
+        player = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.isRunning, self.player?.isPlaying != true else { return }
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            self.revive(reason: CWL("重试"))
         }
     }
 
@@ -114,6 +123,7 @@ final class BackgroundKeepAlive {
             player.volume = 0
             self.player = player
             guard player.play() else {
+                onLog?(CWL("后台保持失败：系统拒绝播放（类别 {1}，路由 {2}）", [String(describing: session.category.rawValue), String(describing: session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ","))]))
                 self.player = nil
                 if reason == nil {
                     onLog?(CWL("后台保持开启失败：系统拒绝播放（类别 {1}，模式 {2}，选项 {3}，路由 {4}）", [String(describing: session.category.rawValue), String(describing: session.mode.rawValue), String(describing: session.categoryOptions.rawValue), String(describing: session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ","))]))
@@ -122,7 +132,10 @@ final class BackgroundKeepAlive {
             }
             return true
         } catch {
-            if reason == nil { onLog?(CWL("后台保持开启失败：{1}", [String(describing: error.localizedDescription)])) }
+            let route = AVAudioSession.sharedInstance().currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
+            onLog?(CWL("后台保持失败：{1}（类别 {2}，路由 {3}）", [String(describing: error.localizedDescription),
+                                                         String(describing: AVAudioSession.sharedInstance().category.rawValue), route]))
+            self.player = nil
             return false
         }
     }
