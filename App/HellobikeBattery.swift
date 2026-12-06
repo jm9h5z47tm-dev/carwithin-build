@@ -155,6 +155,13 @@ final class HellobikeBatteryClient {
     private let aesKey = "0199bec97dfa5e0d"
     private let signSecret = "386a09ea946d46f1b4ca3b4e3df8de45"
     private let userAgent = "okhttp/4.9.0"
+    /// 診斷日誌出口：由 ANTBMSController 接到 App 通用日誌（同時上傳伺服器）
+    static var logHandler: ((String) -> Void)?
+
+    private func log(_ message: String) {
+        Self.logHandler?("小哈换电：" + message)
+    }
+
     private let loginUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
 
     var session: HellobikeBatterySession? {
@@ -178,6 +185,7 @@ final class HellobikeBatteryClient {
                     completion(.failure(.server(code: code, message: (json["msg"] as? String) ?? "")))
                 } else {
                     UserDefaults.standard.set(ssid, forKey: "hbPendingSSID")
+                    self.log("验证码已发送")
                     completion(.success(()))
                 }
             }
@@ -201,12 +209,14 @@ final class HellobikeBatteryClient {
                 let session = HellobikeBatterySession(phone: phone, token: token,
                                                       ticket: (data["ticket"] as? String) ?? "", ssid: ssid)
                 HellobikeBatterySessionStore.save(session)
+                self.log("登录成功（\(session.maskedPhone)）")
                 completion(.success(session))
             }
         }
     }
 
     func logout() {
+        log("已退出登录")
         HellobikeBatterySessionStore.delete()
         UserDefaults.standard.removeObject(forKey: "hbPendingSSID")
     }
@@ -226,6 +236,7 @@ final class HellobikeBatteryClient {
                     completion(.failure(.decoding("账户下没有换电电池")))
                     return
                 }
+                self.log("发现电池 \(batteryNo)（账户共 \(list.count) 颗）")
                 let batteryType = (first["batteryType"] as? String) ?? ""
                 let deadline = (data["deadlineReturnDate"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
                 self.fetchLife(batteryNo: batteryNo, session: session) { life in
@@ -307,9 +318,16 @@ final class HellobikeBatteryClient {
         request.setValue("pro-1.1.3-beta.1", forHTTPHeaderField: "x-chaos-env")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
 
+        let started = Date()
+        log("API \(action) 请求")
         URLSession.shared.dataTask(with: request) { data, response, error in
-            if let error { completion(.failure(.network(error.localizedDescription))); return }
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            if let error {
+                self.log("API \(action) 失败：\(error.localizedDescription) · \(ms)ms")
+                completion(.failure(.network(error.localizedDescription))); return
+            }
             guard let data, let text = String(data: data, encoding: .utf8) else {
+                self.log("API \(action) 空响应 · \(ms)ms")
                 completion(.failure(.decoding("响应为空"))); return
             }
             var jsonText = text
@@ -323,7 +341,10 @@ final class HellobikeBatteryClient {
                   let json = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any] else {
                 completion(.failure(.decoding("响应不是 JSON"))); return
             }
-            if let code = json["code"] as? Int, code == 103 {
+            let code = json["code"] as? Int ?? -1
+            let msg = json["msg"] as? String ?? ""
+            self.log("API \(action) → code=\(code) \(msg) · \(ms)ms · \(data.count)B")
+            if code == 103 {
                 completion(.failure(.tokenExpired)); return
             }
             completion(.success(json))
@@ -339,11 +360,22 @@ final class HellobikeBatteryClient {
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.setValue(loginUserAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(referer, forHTTPHeaderField: "Referer")
+        let started = Date()
+        let action = body["action"] as? String ?? "login"
+        log("登录接口 \(action) 请求")
         URLSession.shared.dataTask(with: request) { data, _, error in
-            if let error { completion(.failure(.network(error.localizedDescription))); return }
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            if let error {
+                self.log("登录接口 \(action) 失败：\(error.localizedDescription) · \(ms)ms")
+                completion(.failure(.network(error.localizedDescription))); return
+            }
             guard let data, let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                self.log("登录接口 \(action) 响应异常 · \(ms)ms")
                 completion(.failure(.decoding("登录响应异常"))); return
             }
+            let code = json["code"] as? Int ?? -1
+            let msg = json["msg"] as? String ?? ""
+            self.log("登录接口 \(action) → code=\(code) \(msg) · \(ms)ms")
             completion(.success(json))
         }.resume()
     }
