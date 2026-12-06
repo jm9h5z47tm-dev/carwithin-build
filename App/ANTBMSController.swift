@@ -36,6 +36,9 @@ final class ANTBMSController: NSObject {
     private let hbSource = HellobikeBatterySource()
     private var hbSnapshot: HellobikeBatterySnapshot?
     private var bmsSourceMode = BMSSourceMode.saved
+
+    /// 换电（云端）模式不需要「读取 BMS」开关：数据源本身就是云端。
+    private var bmsDataEnabled: Bool { bmsSourceMode == .hellobike || bmsEnabledSwitch.isOn }
     private let bmsSourceMenu = ChoiceMenu(items: BMSSourceMode.menuItems.map(\.title))
     private let hbPhoneField = UITextField()
     private let hbCodeField = UITextField()
@@ -85,7 +88,7 @@ final class ANTBMSController: NSObject {
 
     private func updateSourcePolling() {
         let cloud = bmsSourceMode == .hellobike
-        if cloud && receiving && bmsEnabledSwitch.isOn {
+        if cloud && receiving && bmsDataEnabled {
             hbSource.start()
         } else {
             hbSource.stop()
@@ -286,7 +289,7 @@ final class ANTBMSController: NSObject {
 
     private func refreshBMS(forceSettingsUI: Bool = false) {
         let reading = bmsSourceMode == .hellobike ? hbSnapshot?.reading() : bmsClient.freshReading
-        onLiveReading?(bmsEnabledSwitch.isOn ? reading : nil)
+        onLiveReading?(bmsDataEnabled ? reading : nil)
         if bmsSessionStartedAt != nil, bmsSessionDevice != bmsClient.selectedID || bmsSessionFamily != bmsClient.selectedFamily || bmsClient.isConfirmingSelection {
             finishBMSSession()
             if receiving, bmsEnabledSwitch.isOn { beginBMSSessionIfNeeded() }
@@ -304,7 +307,7 @@ final class ANTBMSController: NSObject {
                 }
             }
         }
-        bmsOverlay.update(enabled: bmsEnabledSwitch.isOn && bmsOverlaySwitch.isOn, reading: reading, status: bmsClient.status,
+        bmsOverlay.update(enabled: bmsDataEnabled && bmsOverlaySwitch.isOn, reading: reading, status: bmsClient.status,
                           configuration: bmsCardConfiguration)
         guard settingsVisible else { return }
         bmsPositionStatus.text = bmsCardConfiguration.customAnchor.map {
@@ -313,7 +316,7 @@ final class ANTBMSController: NSObject {
         bmsTrend.points = bmsSession.points
         bmsSessionStatus.text = bmsStatisticsText(bmsSession)
         refreshLiveBMSRecord()
-        bmsStatus.text = bmsEnabledSwitch.isOn ? bmsClient.status : CWL("BMS 读取已关闭")
+        bmsStatus.text = bmsDataEnabled ? bmsClient.status : CWL("BMS 读取已关闭")
         bmsLiveSummary.setFields(liveFields)
         bmsLiveSummary.update(reading, visibleFields: bmsClient.selectedFamily == .xiaoha ? [.charge] : nil)
         bmsLiveSyncLabel.text = liveSyncText()
