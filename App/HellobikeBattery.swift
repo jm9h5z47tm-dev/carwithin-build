@@ -175,7 +175,8 @@ final class HellobikeBatteryClient {
     private let loginHost = "https://api.hellobike.com/api"
     private let aesKey = "0199bec97dfa5e0d"
     private let signSecret = "386a09ea946d46f1b4ca3b4e3df8de45"
-    private let userAgent = "okhttp/4.9.0"
+    private let userAgent = "哈啰/72685 CFNetwork/3896.300.31 Darwin/27.3.0"
+    private let systemCode = "63"
     /// 診斷日誌出口：由 ANTBMSController 接到 App 通用日誌（同時上傳伺服器）
     static var logHandler: ((String) -> Void)?
 
@@ -196,7 +197,7 @@ final class HellobikeBatteryClient {
 
     func sendCode(phone: String, completion: @escaping (Result<Void, HellobikeBatteryError>) -> Void) {
         let ssid = Self.makeSSID()
-        let body: [String: Any] = ["action": "user.account.sendCodeV2", "systemCode": "LB64",
+        let body: [String: Any] = ["action": "user.account.sendCodeV2", "systemCode": systemCode,
                                    "env": "pro", "mobile": phone, "ssid": ssid]
         postPlain(loginHost + "?user.account.sendCodeV2", body: body, referer: Self.miniProgramReferer()) { result in
             switch result {
@@ -216,7 +217,7 @@ final class HellobikeBatteryClient {
     func login(phone: String, code: String, completion: @escaping (Result<HellobikeBatterySession, HellobikeBatteryError>) -> Void) {
         let ssid = UserDefaults.standard.string(forKey: "hbPendingSSID") ?? Self.makeSSID()
         let body: [String: Any] = ["action": "user.account.weixinMobileLogin", "platform": 1, "env": "pro",
-                                   "systemCode": "LB64", "channel": 57, "mobile": phone, "code": code, "ssid": ssid]
+                                   "systemCode": systemCode, "channel": 57, "mobile": phone, "code": code, "ssid": ssid]
         postPlain(loginHost + "?user.account.weixinMobileLogin", body: body, referer: Self.miniProgramReferer()) { result in
             switch result {
             case .failure(let error): completion(.failure(error))
@@ -251,10 +252,18 @@ final class HellobikeBatteryClient {
             case .failure(let error): completion(.failure(error))
             case .success(let json):
                 guard let data = json["data"] as? [String: Any],
-                      let list = data["batteryList"] as? [[String: Any]],
-                      let first = list.first,
-                      let batteryNo = first["batteryNo"] as? String, !batteryNo.isEmpty else {
+                      let list = data["batteryList"] as? [[String: Any]], !list.isEmpty else {
                     completion(.failure(.decoding("账户下没有换电电池")))
+                    return
+                }
+                // 换电后 batteryList 会变化：取 receiveTime 最新的一颗（正在使用的那颗）。
+                let first = list.max { a, b in
+                    let ta = (a["receiveTime"] as? Double) ?? 0
+                    let tb = (b["receiveTime"] as? Double) ?? 0
+                    return ta < tb
+                } ?? list[0]
+                guard let batteryNo = first["batteryNo"] as? String, !batteryNo.isEmpty else {
+                    completion(.failure(.decoding("电池编号为空")))
                     return
                 }
                 self.log("发现电池 \(batteryNo)（账户共 \(list.count) 颗）")
@@ -312,7 +321,7 @@ final class HellobikeBatteryClient {
 
     private func call(_ action: String, extra: [String: Any], session: HellobikeBatterySession,
                       completion: @escaping (Result<[String: Any], HellobikeBatteryError>) -> Void) {
-        var payload: [String: Any] = ["systemCode": "LB64", "version": "2.1.1", "appVersion": "8.0.79", "action": action]
+        var payload: [String: Any] = ["systemCode": systemCode, "version": "2.1.1", "appVersion": "8.0.79", "action": action]
         extra.forEach { payload[$0.key] = $0.value }
         payload["token"] = session.token
         payload["ticket"] = session.ticket
@@ -334,10 +343,14 @@ final class HellobikeBatteryClient {
         request.setValue(signature, forHTTPHeaderField: "signature")
         request.setValue(nonce, forHTTPHeaderField: "nonce")
         request.setValue(timestamp, forHTTPHeaderField: "timestamp")
-        request.setValue("LB64", forHTTPHeaderField: "systemCode")
+        request.setValue(systemCode, forHTTPHeaderField: "systemCode")
         request.setValue("true", forHTTPHeaderField: "chaos")
         request.setValue("pro-1.1.3-beta.1", forHTTPHeaderField: "x-chaos-env")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://m.hellobike.com/", forHTTPHeaderField: "Referer")
+        request.setValue("https://m.hellobike.com", forHTTPHeaderField: "Origin")
+        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
 
         let started = Date()
         log("API \(action) 请求")
@@ -472,8 +485,19 @@ final class HellobikeBatterySource {
 
     func start() {
         guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in self?.refresh(force: false) }
+        scheduleNext()
         refresh(force: true)
+    }
+
+    /// 定时轮询加入 ±20% 抖动，避免固定节拍形成机器特征。
+    private func scheduleNext() {
+        timer?.invalidate()
+        let jittered = interval * Double.random(in: 0.8...1.2)
+        timer = Timer.scheduledTimer(withTimeInterval: jittered, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.refresh(force: false)
+            self.scheduleNext()
+        }
     }
 
     func stop() {
