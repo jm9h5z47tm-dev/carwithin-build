@@ -275,6 +275,7 @@ final class ANTBMSController: NSObject {
         bmsSessionStatus.text = bmsStatisticsText(bmsSession)
         refreshLiveBMSRecord()
         bmsStatus.text = bmsEnabledSwitch.isOn ? bmsClient.status : CWL("BMS 读取已关闭")
+        bmsLiveSummary.setFields(liveFields)
         bmsLiveSummary.update(reading, visibleFields: bmsClient.selectedFamily == .xiaoha ? [.charge] : nil)
         if let reading {
             let card = ANTBMSCardConfiguration().fields.map { $0.title + " " + $0.text(reading) }.joined(separator: " · ")
@@ -316,6 +317,36 @@ final class ANTBMSController: NSObject {
         }
         bmsStructureKey = key
     }
+    /// BLE 与云端字段集不同：云端没有容量类字段，多了 MOS 温度与到期日。
+    private static let bleLiveFields: [ANTBMSCardConfiguration.Field] = [.charge, .voltage, .current, .power, .capacity, .remaining, .temperature, .cellDelta]
+    private static let cloudLiveFields: [ANTBMSCardConfiguration.Field] = [.charge, .voltage, .current, .power, .cellDelta, .temperature, .mosTemperature, .deadline]
+
+    private var liveFields: [ANTBMSCardConfiguration.Field] {
+        bmsSourceMode == .hellobike ? Self.cloudLiveFields : Self.bleLiveFields
+    }
+
+    /// 卡片可选项：云端剔除容量类字段。
+    private var selectableCardFields: [ANTBMSCardConfiguration.Field] {
+        bmsSourceMode == .hellobike ? Self.cloudLiveFields : ANTBMSCardConfiguration.Field.allCases
+    }
+
+    private func filtered(_ fields: [ANTBMSCardConfiguration.Field]) -> [ANTBMSCardConfiguration.Field] {
+        let allowed = Set(selectableCardFields)
+        return fields.filter { allowed.contains($0) }
+    }
+
+    private static func cloudExampleReading() -> ANTBMSReading {
+        var reading = ANTBMSReading(voltage: 65.9, current: 0, power: 0, stateOfCharge: 57,
+                                    stateOfHealth: nil, stateCode: 1, capacityAh: 0, remainingAh: 0,
+                                    cells: Array(repeating: 3.294, count: 20),
+                                    temperatures: [25, 26, 26, 25], mosTemperature: 26,
+                                    protectionBits: 0, warningBits: 0)
+        reading.family = .hellobikeCloud
+        reading.available = ["voltage", "current", "power", "charge", "state", "cellDelta", "temperature", "mosTemperature", "deadline"]
+        reading.extraDetails = ["型号": "60V/50Ah", "电池": "8904217477", "到期": "12-20"]
+        return reading
+    }
+
     func settingsPage() -> SettingsPageController {
         let root = page("电池与 BMS") { [unowned self] in
             var sections: [SettingsSection] = []
@@ -653,8 +684,10 @@ final class ANTBMSController: NSObject {
     }
 
     private func bmsCardPage() -> SettingsPageController {
+        let cloud = bmsSourceMode == .hellobike
+        bmsCardPreview.exampleOverride = cloud ? Self.cloudExampleReading() : nil
         bmsCardPreview.update(reading: bmsClient.freshReading, configuration: bmsCardConfiguration,
-                             aspectRatio: aspectRatio, family: bmsClient.selectedFamily)
+                             aspectRatio: aspectRatio, family: cloud ? .hellobikeCloud : bmsClient.selectedFamily)
         return page("BMS 卡片显示") { [unowned self] in
             var sections = [SettingsSection("布局", footer: "修改后立即同步到手机、九号 4.3/5/7 寸和极核 5/6.2 寸投屏，并自动保存。大字卡片突出第一项；经典布局保留两行显示。", [
                 .control("卡片样式", self.bmsCardStyleControl),
@@ -664,7 +697,7 @@ final class ANTBMSController: NSObject {
                 .note(self.bmsPositionStatus),
                 .control("背景", self.bmsCardBackground),
                 .page("字段顺序", icon: ("arrow.up.arrow.down", .systemBlue)) { [unowned self] in
-                    BMSCardOrderViewController(fields: self.bmsCardConfiguration.fields) { [weak self] field, destination in
+                    BMSCardOrderViewController(fields: self.bmsCardConfiguration.fields.filter { self.selectableCardFields.contains($0) }) { [weak self] field, destination in
                         guard let self else { return }
                         self.bmsCardConfiguration.move(field, to: destination)
                         self.saveBMSCardConfiguration()
@@ -676,9 +709,11 @@ final class ANTBMSController: NSObject {
             ]))
             sections.append(SettingsSection("场景预设", footer: "手动选择后保持固定，不随充放电自动切换。第一项为大字主值，可在字段顺序中调整。未提供的字段显示 --。", ANTBMSCardConfiguration.Scene.allCases.map { scene in
                 var row = SettingsRow.action(scene.title, icon: (scene == .riding ? "bicycle" : scene == .monitoring ? "waveform.path.ecg" : "bolt", .systemBlue)) { [unowned self] in
-                    self.bmsCardConfiguration.apply(scene); self.saveBMSCardConfiguration()
+                    self.bmsCardConfiguration.apply(scene)
+                    self.bmsCardConfiguration.setFields(self.filtered(scene.fields))
+                    self.saveBMSCardConfiguration()
                 }
-                row.subtitle = { scene.fields.map(\.title).joined(separator: "、") }
+                row.subtitle = { self.filtered(scene.fields).map(\.title).joined(separator: "、") }
                 return row
             }))
             sections.append(SettingsSection("位置微调", [
@@ -689,13 +724,13 @@ final class ANTBMSController: NSObject {
             ]))
             sections.append(SettingsSection("快捷布局", [
                 .action("精简：电量、总压、压差", icon: ("minus.circle", .systemBlue)) { [unowned self] in
-                    self.applyBMSCardPreset(ANTBMSCardConfiguration.compactFields)
+                    self.applyBMSCardPreset(self.filtered(ANTBMSCardConfiguration.compactFields))
                 },
                 .action("常用：显示全部六项", icon: ("square.grid.2x2", .systemBlue)) { [unowned self] in
-                    self.applyBMSCardPreset(ANTBMSCardConfiguration().fields)
+                    self.applyBMSCardPreset(self.filtered(ANTBMSCardConfiguration().fields))
                 }
             ]))
-            let fields = ANTBMSCardConfiguration.Field.allCases.compactMap { field -> SettingsRow? in
+            let fields = self.selectableCardFields.compactMap { field -> SettingsRow? in
                 guard let control = self.bmsFieldSwitches[field] else { return nil }
                 var row = SettingsRow.control(field.title, control)
                 if self.bmsClient.selectedFamily == .xiaoha {

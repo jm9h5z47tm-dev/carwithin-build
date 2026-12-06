@@ -5,6 +5,8 @@ import Foundation
 public struct ANTBMSCardConfiguration: Equatable, Sendable {
     public enum Field: String, CaseIterable, Sendable {
         case charge, voltage, temperature, current, power, cellDelta, capacitySummary, capacity, remaining
+        /// 云端换电专有：MOS 温度、租期到期日。
+        case mosTemperature, deadline
 
         public var title: String {
             switch self {
@@ -17,6 +19,8 @@ public struct ANTBMSCardConfiguration: Equatable, Sendable {
             case .capacitySummary: "剩余 / 总容量"
             case .capacity: "总容量"
             case .remaining: "剩余容量"
+            case .mosTemperature: "MOS 温度"
+            case .deadline: "到期日"
             }
         }
 
@@ -35,6 +39,8 @@ public struct ANTBMSCardConfiguration: Equatable, Sendable {
             case .current: return String(format: "%+.1fA", reading.current)
             case .power: return "\(reading.power)W"
             case .capacity, .remaining: return "--Ah" // Handled above with explicit availability.
+            case .mosTemperature: return reading.mosTemperature.map { String(format: "%.0f°C", $0) } ?? "--°C"
+            case .deadline: return reading.extraDetails["到期"] ?? "--"
             case .cellDelta: return "压差 " + (reading.cellDelta.map { String(format: "%.0fmV", $0 * 1000) } ?? "--mV")
             case .capacitySummary:
                 // ANT BMS already parses capacityAh (total) and remainingAh
@@ -130,6 +136,12 @@ public struct ANTBMSCardConfiguration: Equatable, Sendable {
     public mutating func snap(to position: Position) { self.position = position; customAnchor = nil }
     public mutating func apply(_ scene: Scene) {
         fields = scene.fields; mode = .custom; style = .prominent
+    }
+
+    /// 数据源不同（例如云端换电没有容量字段）时，用可用字段替换预设。
+    public mutating func setFields(_ fields: [Field]) {
+        guard !fields.isEmpty else { return }
+        self.fields = fields; mode = .custom
     }
     public var mode: Mode
     public static let legacyFields: [Field] = [.charge, .voltage, .temperature, .current, .power, .cellDelta]

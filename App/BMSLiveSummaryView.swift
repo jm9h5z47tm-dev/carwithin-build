@@ -6,14 +6,30 @@ final class BMSLiveSummaryView: UIView {
     private var tiles: [ANTBMSCardConfiguration.Field: UIView] = [:]
     private var rows: [UIStackView] = []
 
+    private var currentFields: [ANTBMSCardConfiguration.Field] = []
+    private let grid = UIStackView()
+
     init(fields: [ANTBMSCardConfiguration.Field] = [.charge, .voltage, .current, .power, .capacity, .remaining, .temperature, .cellDelta]) {
         super.init(frame: .zero)
-        let grid = UIStackView(); grid.axis = .vertical; grid.spacing = 8
+        grid.axis = .vertical; grid.spacing = 8
         grid.translatesAutoresizingMaskIntoConstraints = false
         addSubview(grid)
         NSLayoutConstraint.activate([grid.leadingAnchor.constraint(equalTo: leadingAnchor),
             grid.trailingAnchor.constraint(equalTo: trailingAnchor), grid.topAnchor.constraint(equalTo: topAnchor),
             grid.bottomAnchor.constraint(equalTo: bottomAnchor)])
+        rebuild(fields)
+    }
+
+    /// 数据源切换时替换整个网格（BLE 与云端字段集不同）。
+    func setFields(_ fields: [ANTBMSCardConfiguration.Field]) {
+        guard fields != currentFields else { return }
+        rebuild(fields)
+    }
+
+    private func rebuild(_ fields: [ANTBMSCardConfiguration.Field]) {
+        currentFields = fields
+        rows.forEach { $0.removeFromSuperview() }
+        rows.removeAll(); values.removeAll(); tiles.removeAll()
         for offset in stride(from: 0, to: fields.count, by: 2) {
             let row = UIStackView(); row.spacing = 8; row.distribution = .fillEqually
             for field in fields[offset..<min(offset + 2, fields.count)] {
@@ -35,6 +51,7 @@ final class BMSLiveSummaryView: UIView {
         }
         updateLayoutForTextSize()
     }
+
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
