@@ -182,6 +182,7 @@ final class ANTBMSController: NSObject {
             else if let snapshot { self.hbStatus.text = snapshot.summaryText }
         }
         hbSource.onLog = { [weak self] in self?.onLog?($0) }
+        HellobikeBatteryClient.logHandler = { [weak self] message in self?.onLog?(message) }
         bmsClient.onChange = { [weak self] in self?.refreshBMS() }
         if bmsEnabledSwitch.isOn { bmsClient.start() }
         refreshBMS()
