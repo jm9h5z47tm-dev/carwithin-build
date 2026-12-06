@@ -107,6 +107,7 @@ public enum BMSFamily: String, CaseIterable, Codable {
         case .dl: return [.init("FFE0", "FFE1", "FFE2")]
         case .lanbao, .luxing: return [.init("FFE0", "FFE2", "FFE1")]
         case .jbd: return [.init("FF00", "FF02", "FF01"), .init("FFE0", "FFE1", "FFE1")]
+        case .hellobikeCloud: return []
         }
     }
     /// Return indexes into one service's characteristics. Equal UUIDs can still be distinct GATT handles.

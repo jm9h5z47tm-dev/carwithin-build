@@ -156,7 +156,7 @@ public final class BMSReadOnlyProtocol {
         case .lanbao:
             command = step % 5 == 4 ? 2 : 1
             bytes = Self.withCRC([0xfa,0x50,0x28,0xa0,0x15,0,9] + lanbaoMatch + [UInt8(command),0,UInt8(command == 1 ? 111 : 134)], polynomial: 0xc328, bigEndian: true) + [0xe5]
-        case .dl, .xiaoha: return nil // DL is handled by its session; Xiaoha never sends GATT requests.
+        case .dl, .xiaoha, .hellobikeCloud: return nil // DL is handled by its session; Xiaoha/cloud never send GATT requests.
         }
         guard Self.permits(Data(bytes), family: family) else { halted = true; error = "只读命令校验失败"; return nil }
         pending = command; sentAt = now; nextAt = now + (family == .ant ? 1 : 0.3)
