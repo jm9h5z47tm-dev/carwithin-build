@@ -50,8 +50,12 @@ final class PortScanner {
     }
 
     private func run(host: String, log: @escaping (String) -> Void) {
+        // 扫描在后台线程跑；回调可能直接改 UI（日志框、浮层），必须切回主线程。
+        let emit: (String) -> Void = { text in
+            if Thread.isMainThread { log(text) } else { DispatchQueue.main.async { log(text) } }
+        }
         let started = Date()
-        log("端口扫描：开始 · 目标 \(host) · 范围 1-65535 · 并发 120 · 超时 400ms")
+        emit("端口扫描：开始 · 目标 \(host) · 范围 1-65535 · 并发 120 · 超时 400ms")
         var findings: [Finding] = []
         let findingsLock = NSLock()
         var scanned = 0
@@ -81,7 +85,7 @@ final class PortScanner {
                 if let result {
                     let service = Self.serviceName(result.port)
                     let detail = result.banner.map { " · \($0)" } ?? ""
-                    log("端口扫描：开放 \(result.port) \(service) · \(result.latencyMs)ms\(detail)")
+                    emit("端口扫描：开放 \(result.port) \(service) · \(result.latencyMs)ms\(detail)")
                 }
                 if progress % 200 == 0 || result != nil {
                     findingsLock.lock()
@@ -95,7 +99,7 @@ final class PortScanner {
                     findingsLock.lock()
                     let count = findings.count
                     findingsLock.unlock()
-                    log("端口扫描：进度 \(progress)/65535 · 已发现 \(count) 个")
+                    emit("端口扫描：进度 \(progress)/65535 · 已发现 \(count) 个")
                 }
             }
         }
@@ -104,7 +108,7 @@ final class PortScanner {
         let elapsed = String(format: "%.1f", Date().timeIntervalSince(started))
         if findings.isEmpty {
             let summary = "未发现开放端口 · \(elapsed)s"
-            log("端口扫描：完成 · \(elapsed)s · 未发现开放端口")
+            emit("端口扫描：完成 · \(elapsed)s · 未发现开放端口")
             DispatchQueue.main.async { [weak self] in self?.onFinish?(summary, []) }
             return
         }
@@ -112,7 +116,7 @@ final class PortScanner {
             .sorted { $0.port < $1.port }
             .map { "\($0.port)(\(Self.serviceName($0.port)))" }
             .joined(separator: ", ")
-        log("端口扫描：完成 · \(elapsed)s · 共 \(findings.count) 个开放端口：\(list)")
+        emit("端口扫描：完成 · \(elapsed)s · 共 \(findings.count) 个开放端口：\(list)")
         let summary = "共 \(findings.count) 个开放端口 · \(elapsed)s"
         let sorted = findings.sorted { $0.port < $1.port }
         DispatchQueue.main.async { [weak self] in self?.onFinish?(summary, sorted) }

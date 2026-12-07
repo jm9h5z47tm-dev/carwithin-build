@@ -2866,6 +2866,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         log("实时日志上传已\(logUploadSwitch.isOn ? "开启" : "关闭")")
     }
     private func log(_ message: String) {
+        // 任何后台线程的日志都必须回到主线程，否则会触发「layout engine 在后台线程被修改」崩溃。
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.log(message) }
+            return
+        }
         let timestamp = logClock.string(from: Date())
         lines.append("\(timestamp)  \(message)"); if lines.count > 200 { lines.removeFirst(lines.count - 200) }
         if logView.window != nil {
