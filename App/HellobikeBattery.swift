@@ -48,12 +48,41 @@ enum HellobikeBatterySessionStore {
     /// 用 UserDefaults 鏡像做回退，避免每次裝新包都要重新登錄。
     private static let mirrorKey = "hellobikeSessionMirror"
 
-    static func load() -> HellobikeBatterySession? {
-        if let session = keychainLoad() { return session }
-        guard let data = UserDefaults.standard.data(forKey: mirrorKey),
-              let session = try? JSONDecoder().decode(HellobikeBatterySession.self, from: data) else { return nil }
-        save(session)
-        return session
+    enum Source: String { case keychain, mirror }
+
+    static func load() -> HellobikeBatterySession? { loadWithSource().0 }
+
+    /// 回传会话与来源，顺带把 Keychain 里的会话回填到 UserDefaults 镜像，
+    /// 这样锁屏（Keychain 不可读）时仍有镜像可用。
+    static func loadWithSource() -> (HellobikeBatterySession?, Source?) {
+        if let session = keychainLoad() {
+            backfillMirror(session)
+            return (session, .keychain)
+        }
+        if let data = UserDefaults.standard.data(forKey: mirrorKey),
+           let session = try? JSONDecoder().decode(HellobikeBatterySession.self, from: data) {
+            save(session)
+            return (session, .mirror)
+        }
+        return (nil, nil)
+    }
+
+    private static func backfillMirror(_ session: HellobikeBatterySession) {
+        guard let data = try? JSONEncoder().encode(session) else { return }
+        if UserDefaults.standard.data(forKey: mirrorKey) != data {
+            UserDefaults.standard.set(data, forKey: mirrorKey)
+        }
+    }
+
+    /// Keychain 存在但当前不可读（典型场景：锁屏 + 条目是 WhenUnlocked 级）。
+    static func keychainUnreadable() -> Bool {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: service,
+                                    kSecAttrAccount as String: account,
+                                    kSecReturnAttributes as String: true,
+                                    kSecMatchLimit as String: kSecMatchLimitOne]
+        var item: CFTypeRef?
+        return SecItemCopyMatching(query as CFDictionary, &item) == errSecInteractionNotAllowed
     }
 
     private static func keychainLoad() -> HellobikeBatterySession? {
@@ -167,6 +196,7 @@ enum HellobikeBatteryError: LocalizedError {
     case tokenExpired
     case decoding(String)
     case notLoggedIn
+    case sessionLocked
 
     var errorDescription: String? {
         switch self {
@@ -175,6 +205,7 @@ enum HellobikeBatteryError: LocalizedError {
         case .tokenExpired: return "登录已过期，请重新登录"
         case .decoding(let text): return "数据解析失败：\(text)"
         case .notLoggedIn: return "尚未登录小哈换电账号"
+        case .sessionLocked: return "登录状态暂时不可读（可能锁屏），稍后自动重试"
         }
     }
 
@@ -261,7 +292,12 @@ final class HellobikeBatteryClient {
     // MARK: Business calls (encrypted)
 
     func fetch(completion: @escaping (Result<HellobikeBatterySnapshot, HellobikeBatteryError>) -> Void) {
-        guard let session = HellobikeBatterySessionStore.load() else { completion(.failure(.notLoggedIn)); return }
+        let (loaded, source) = HellobikeBatterySessionStore.loadWithSource()
+        guard let session = loaded else {
+            completion(.failure(HellobikeBatterySessionStore.keychainUnreadable() ? .sessionLocked : .notLoggedIn))
+            return
+        }
+        if source == .mirror { log("小哈换电：会话来自本地镜像（Keychain 不可读）") }
         call("switchpower.user.getReceiveBatteryInfoV3", extra: [:], session: session) { discovery in
             switch discovery {
             case .failure(let error): completion(.failure(error))
@@ -552,6 +588,12 @@ final class HellobikeBatterySource {
                 case .failure(let error):
                     self.failures += 1
                     self.lastError = error
+                    if case .sessionLocked = error {
+                        self.suspendedUntil = Date().addingTimeInterval(60)
+                        self.onLog?("小哈电池：\(error.localizedDescription)")
+                        self.onUpdate?(self.snapshot, error)
+                        return
+                    }
                     if error.needsRelogin {
                         if HellobikeBatterySessionStore.load() != nil {
                             self.stop()
