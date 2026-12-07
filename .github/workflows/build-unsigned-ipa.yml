@@ -1,8 +1,6 @@
 name: Build unsigned IPA
 
 on:
-  push:
-    branches: ["**"]
   workflow_dispatch:
 
 jobs:
@@ -16,15 +14,17 @@ jobs:
 
       - name: Build
         run: |
-          xcodebuild -project TDSCarKit.xcodeproj -target TDSCarKit \
+          xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
             -configuration Release -sdk iphoneos -arch arm64 \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos" build
+            -derivedDataPath build/source
 
       - name: Package IPA
         run: |
+          APP="build/source/Build/Products/Release-iphoneos/TDSCarKit.app"
+          ls -ld "$APP"
           mkdir -p Payload
-          cp -R build/Release-iphoneos/TDSCarKit.app Payload/
+          cp -R "$APP" Payload/
           zip -qry CarWithin-unsigned.ipa Payload
           ls -l CarWithin-unsigned.ipa
 
@@ -32,4 +32,4 @@ jobs:
         with:
           name: CarWithin-unsigned-ipa
           path: CarWithin-unsigned.ipa
-          retention-days: 7
+          retention-days: 3
