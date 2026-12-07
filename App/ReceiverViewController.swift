@@ -3359,6 +3359,27 @@ extension ReceiverViewController {
         return controller
     }
 
+    /// 扫描仪表（车辆）端开放的 TCP 端口，结果实时写入日志并上传。
+    private func startVehiclePortScan() {
+        // 仪表就是 Wi-Fi 热点网关；拿不到就用极核默认地址。
+        let local = ReceiverConfiguration.wifiIPv4Address() ?? ""
+        let host = (local.isEmpty ? nil : PxcConnection.gateway(for: local)) ?? "192.168.49.1"
+        let sheet = UIAlertController(
+            title: CWL("扫描车辆端口"),
+            message: CWL("将对 \(host) 扫描 1-65535 端口（约 2-4 分钟），发现的开放端口会实时写入日志并上传。扫描期间请保持 App 在前台。"),
+            preferredStyle: .alert
+        )
+        sheet.addAction(UIAlertAction(title: CWL("开始扫描"), style: .default) { [weak self] _ in
+            guard let self else { return }
+            self.log("端口扫描：手动触发 · 仪表 \(host)")
+            PortScanner.shared.start(host: host) { [weak self] text in
+                self?.log(text)
+            }
+        })
+        sheet.addAction(UIAlertAction(title: CWL("取消"), style: .cancel))
+        present(sheet, animated: true)
+    }
+
     private func alert(_ title: String, _ message: String) {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: CWL("好"), style: .default))
@@ -4618,7 +4639,9 @@ extension ReceiverViewController {
                 SettingsSection(footer: CWL("最近 200 条，不含 Wi-Fi 密码和 MFi 私钥。"), [.view(logView)]),
                 SettingsSection(footer: CWL("测试专用：把日志实时上传到开发者服务器，便于远程排查。仅诊断构建内置此能力。"),
                                 [.control(CWL("实时日志上传（测试）"), icon: ("arrow.up.circle.fill", .systemBlue), logUploadSwitch)]),
-                SettingsSection([.action(CWL("复制日志"), icon: ("doc.on.doc.fill", .systemBlue)) { [unowned self] in
+                SettingsSection([.action(CWL("扫描车辆端口"), icon: ("network", .systemPurple)) { [unowned self] in
+                    self.startVehiclePortScan()
+                }, .action(CWL("复制日志"), icon: ("doc.on.doc.fill", .systemBlue)) { [unowned self] in
                     self.copyLog(); self.alert(CWL("已复制"), CWL("日志已复制到剪贴板。"))
                 }, .action(CWL("导出诊断日志"), icon: ("square.and.arrow.up", .systemBlue)) { [unowned self] in
                     LocalDiagnosticLog.export { [weak self] url in
