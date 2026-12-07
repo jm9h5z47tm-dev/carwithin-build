@@ -12,6 +12,20 @@ final class PortScanner {
     private let stateLock = NSLock()
     private var running = false
 
+    /// 进度回调（主线程）：已扫描数 / 总数 / 已发现端口
+    var onProgress: ((Int, Int, [Int]) -> Void)?
+    /// 完成回调（主线程）：摘要文字 / 全部结果
+    var onFinish: ((String, [Finding]) -> Void)?
+
+    private var cancelled = false
+    private var foundPortList: [Int] = []
+
+    func cancel() {
+        stateLock.lock()
+        cancelled = true
+        stateLock.unlock()
+    }
+
     struct Finding {
         let port: Int
         let latencyMs: Int
@@ -41,10 +55,15 @@ final class PortScanner {
         var findings: [Finding] = []
         let findingsLock = NSLock()
         var scanned = 0
+        let total = 65535
         let group = DispatchGroup()
         let sem = DispatchSemaphore(value: 120)
 
         for port in 1...65535 {
+            stateLock.lock()
+            let stop = cancelled
+            stateLock.unlock()
+            if stop { break }
             sem.wait()
             group.enter()
             DispatchQueue.global(qos: .utility).async {
@@ -64,6 +83,14 @@ final class PortScanner {
                     let detail = result.banner.map { " · \($0)" } ?? ""
                     log("端口扫描：开放 \(result.port) \(service) · \(result.latencyMs)ms\(detail)")
                 }
+                if progress % 200 == 0 || result != nil {
+                    findingsLock.lock()
+                    let snapshot = findings.map(\.port).sorted()
+                    findingsLock.unlock()
+                    DispatchQueue.main.async { [weak self] in
+                        self?.onProgress?(progress, total, snapshot)
+                    }
+                }
                 if progress % 5000 == 0 {
                     findingsLock.lock()
                     let count = findings.count
@@ -76,7 +103,9 @@ final class PortScanner {
         group.wait()
         let elapsed = String(format: "%.1f", Date().timeIntervalSince(started))
         if findings.isEmpty {
+            let summary = "未发现开放端口 · \(elapsed)s"
             log("端口扫描：完成 · \(elapsed)s · 未发现开放端口")
+            DispatchQueue.main.async { [weak self] in self?.onFinish?(summary, []) }
             return
         }
         let list = findings
@@ -84,6 +113,9 @@ final class PortScanner {
             .map { "\($0.port)(\(Self.serviceName($0.port)))" }
             .joined(separator: ", ")
         log("端口扫描：完成 · \(elapsed)s · 共 \(findings.count) 个开放端口：\(list)")
+        let summary = "共 \(findings.count) 个开放端口 · \(elapsed)s"
+        let sorted = findings.sorted { $0.port < $1.port }
+        DispatchQueue.main.async { [weak self] in self?.onFinish?(summary, sorted) }
     }
 
     // MARK: - Probe

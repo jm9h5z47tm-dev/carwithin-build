@@ -3372,9 +3372,10 @@ extension ReceiverViewController {
         sheet.addAction(UIAlertAction(title: CWL("开始扫描"), style: .default) { [weak self] _ in
             guard let self else { return }
             self.log("端口扫描：手动触发 · 仪表 \(host)")
-            PortScanner.shared.start(host: host) { [weak self] text in
+            let panel = PortScanViewController(host: host) { [weak self] text in
                 self?.log(text)
             }
+            self.present(panel, animated: true)
         })
         sheet.addAction(UIAlertAction(title: CWL("取消"), style: .cancel))
         present(sheet, animated: true)
