@@ -3380,10 +3380,11 @@ extension ReceiverViewController {
             let panel = PortScanViewController(host: host) { [weak self] text in
                 self?.log(text)
             }
-            self.present(panel, animated: true)
+            (self.settingsNavigation ?? self).present(panel, animated: true)
         })
         sheet.addAction(UIAlertAction(title: CWL("取消"), style: .cancel))
-        present(sheet, animated: true)
+        // 设置页在导航控制器里，从 receiver 自身 present 会静默失败。
+        (settingsNavigation ?? self).present(sheet, animated: true)
     }
 
     private func alert(_ title: String, _ message: String) {
