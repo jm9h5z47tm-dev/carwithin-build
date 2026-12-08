@@ -22,6 +22,9 @@ final class BleVehicleProbeViewController: UIViewController {
 
     private let statusLabel = UILabel()
     private let tableView = UITableView(frame: .zero, style: .plain)
+    private let hexField = UITextField()
+    private let sendButton = UIButton(type: .system)
+    private var writable: [CBCharacteristic] = []
 
     init(log: @escaping (String) -> Void) {
         self.logHandler = log
@@ -44,7 +47,19 @@ final class BleVehicleProbeViewController: UIViewController {
         tableView.delegate = self
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
 
-        let stack = UIStackView(arrangedSubviews: [statusLabel, tableView])
+        hexField.placeholder = CWL("hex，如 ABCD5A0000F3CF")
+        hexField.borderStyle = .roundedRect
+        hexField.autocapitalizationType = .allCharacters
+        hexField.autocorrectionType = .no
+        hexField.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        hexField.delegate = self
+        sendButton.setTitle(CWL("发送"), for: .normal)
+        sendButton.addTarget(self, action: #selector(sendHex), for: .touchUpInside)
+        let sendRow = UIStackView(arrangedSubviews: [hexField, sendButton])
+        sendRow.axis = .horizontal
+        sendRow.spacing = 8
+
+        let stack = UIStackView(arrangedSubviews: [statusLabel, tableView, sendRow])
         stack.axis = .vertical
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -87,6 +102,11 @@ final class BleVehicleProbeViewController: UIViewController {
         central?.stopScan()
         statusLabel.text = CWL("扫描\(reason)：\(devices.count) 台，其中 \(cfFlags.count) 台带 CFMOTO 服务")
         logHandler("BLE 车辆探测：扫描\(reason)，共 \(devices.count) 台，带 CFMOTO 服务 \(cfFlags.count) 台")
+        if connected == nil,
+           let target = devices.first(where: { (names[$0.identifier] ?? "").uppercased().contains("ZEEHO") }) {
+            logHandler("BLE 自动连接：\(names[target.identifier] ?? "")")
+            central?.connect(target, options: nil)
+        }
         for (i, p) in devices.enumerated() {
             let n = names[p.identifier] ?? "未知"
             let r = rssis[p.identifier] ?? 0
@@ -162,6 +182,10 @@ extension BleVehicleProbeViewController: CBPeripheralDelegate {
         if let error { logHandler("BLE 发现特征失败：\(error)"); return }
         for ch in service.characteristics ?? [] {
             logHandler("BLE 特征 \(ch.uuid.uuidString) props=\(ch.properties.rawValue)")
+            if ch.properties.contains(.write) || ch.properties.contains(.writeWithoutResponse) {
+                writable.append(ch)
+                logHandler("BLE 可写特征 \(ch.uuid.uuidString)")
+            }
             if ch.properties.contains(.notify) || ch.properties.contains(.indicate) {
                 peripheral.setNotifyValue(true, for: ch)
                 logHandler("BLE 已订阅 \(ch.uuid.uuidString)")
@@ -210,5 +234,45 @@ extension BleVehicleProbeViewController: UITableViewDataSource, UITableViewDeleg
         central?.connect(p, options: nil)
         statusLabel.text = CWL("正在连接 \(names[p.identifier] ?? "未知")…")
         logHandler("BLE 连接请求：\(names[p.identifier] ?? "未知") \(p.identifier.uuidString)")
+    }
+}
+
+
+extension BleVehicleProbeViewController: UITextFieldDelegate {
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        sendHex(); return true
+    }
+}
+
+extension BleVehicleProbeViewController {
+    @objc private func sendHex() {
+        guard let peripheral = connected else {
+            statusLabel.text = CWL("未连接，先点一个设备。"); return
+        }
+        guard let text = hexField.text?.replacingOccurrences(of: " ", with: ""),
+              !text.isEmpty, text.count % 2 == 0,
+              let data = Self.data(fromHex: text) else {
+            statusLabel.text = CWL("十六进制格式不对。"); return
+        }
+        guard let target = writable.first(where: { $0.uuid == Self.cfmotoWrite }) ?? writable.first else {
+            statusLabel.text = CWL("没有可写特征。"); return
+        }
+        let type: CBCharacteristicWriteType = target.properties.contains(.write) ? .withResponse : .withoutResponse
+        peripheral.writeValue(data, for: target, type: type)
+        let hex = data.map { String(format: "%02x", $0) }.joined()
+        logHandler("BLE 发送 -> \(target.uuid.uuidString.prefix(4)) \(data.count)B \(hex)")
+        statusLabel.text = CWL("已发送 \(data.count) 字节")
+    }
+
+    static func data(fromHex hex: String) -> Data? {
+        var out = Data(capacity: hex.count / 2)
+        var index = hex.startIndex
+        while index < hex.endIndex {
+            let next = hex.index(index, offsetBy: 2)
+            guard let byte = UInt8(hex[index..<next], radix: 16) else { return nil }
+            out.append(byte)
+            index = next
+        }
+        return out
     }
 }
