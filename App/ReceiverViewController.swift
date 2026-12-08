@@ -3936,7 +3936,7 @@ extension ReceiverViewController {
     }
 
     private func refreshHandlebarBluetooth() {
-        guard running, modeControl.selectedSegmentIndex == 1, outputMode != .zeehoAE6 else {
+        guard running, modeControl.selectedSegmentIndex == 1 else {
             handlebarBluetooth.stop(); return
         }
         handlebarBluetooth.update(
@@ -3949,7 +3949,23 @@ extension ReceiverViewController {
     private func handlebarPage() -> SettingsPageController {
         page(CWL("车把按键（实验）")) { [unowned self] in
             if outputMode == .zeehoAE6 {
-                return [SettingsSection(footer: CWL("当前档位使用极核仪表按键。上下键移动焦点，确认键选择，长按确认唤出 Siri。"), [])]
+                // AE6 Pro 的 2048×968 固件不透传仪表按键，但车把键仍可能以蓝牙 AVRCP
+                // （音量键 / 媒体键）到达手机；与仪表透传并行，谁先到用谁。
+                let volume = savedSwitch(handlebarPreference("volume")) { [weak self] _ in self?.refreshHandlebarBluetooth() }
+                let choices = HandlebarBluetoothControl.Mapping.allCases
+                let mappingKey = handlebarPreference("mapping")
+                let mapping = ChoiceMenu(items: choices.map(\.title), wrapsTitle: true)
+                mapping.selectedSegmentIndex = choices.firstIndex(of: handlebarMapping) ?? 0
+                mapping.addAction(UIAction { [weak self, weak mapping] _ in
+                    guard let mapping, choices.indices.contains(mapping.selectedSegmentIndex) else { return }
+                    UserDefaults.standard.set(choices[mapping.selectedSegmentIndex].rawValue, forKey: mappingKey)
+                    self?.refreshHandlebarBluetooth()
+                    self?.reloadVisibleSettings()
+                }, for: .valueChanged)
+                return [SettingsSection(headUnitOutput.selectedTitle, footer: CWL("车把键通常走蓝牙 AVRCP（音量键）。若仪表固件也透传按键，两条路径会同时生效。"), [
+                    .control(CWL("音量键控制"), icon: ("speaker.wave.2", .systemBlue), volume),
+                    .control(CWL("按键映射"), icon: ("checkmark.circle", .systemBlue), mapping),
+                ])]
             }
             let volume = savedSwitch(handlebarPreference("volume")) { [weak self] _ in self?.refreshHandlebarBluetooth() }
             let restore = savedSwitch(handlebarPreference("restoreVolume"), defaultValue: true) { [weak self] _ in
