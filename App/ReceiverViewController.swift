@@ -3387,6 +3387,14 @@ extension ReceiverViewController {
         (settingsNavigation ?? self).present(sheet, animated: true)
     }
 
+    /// 扫描/连接车辆 BLE（CFMOTO 服务 0xB354），dump 服务与通知帧。
+    private func startBleVehicleProbe() {
+        let panel = BleVehicleProbeViewController { [weak self] text in
+            self?.log(text)
+        }
+        (settingsNavigation ?? self).present(UINavigationController(rootViewController: panel), animated: true)
+    }
+
     private func alert(_ title: String, _ message: String) {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: CWL("好"), style: .default))
@@ -4648,6 +4656,8 @@ extension ReceiverViewController {
                                 [.control(CWL("实时日志上传（测试）"), icon: ("arrow.up.circle.fill", .systemBlue), logUploadSwitch)]),
                 SettingsSection([.action(CWL("扫描车辆端口"), icon: ("network", .systemPurple)) { [unowned self] in
                     self.startVehiclePortScan()
+                }, .action(CWL("BLE 车辆探测"), icon: ("antenna.radiowaves.left.and.right", .systemTeal)) { [unowned self] in
+                    self.startBleVehicleProbe()
                 }, .action(CWL("复制日志"), icon: ("doc.on.doc.fill", .systemBlue)) { [unowned self] in
                     self.copyLog(); self.alert(CWL("已复制"), CWL("日志已复制到剪贴板。"))
                 }, .action(CWL("导出诊断日志"), icon: ("square.and.arrow.up", .systemBlue)) { [unowned self] in
