@@ -16,7 +16,7 @@ jobs:
 
       - name: Build
         run: |
-          xcodebuild -project TDSCarKit.xcodeproj -target TDSCarKit \
+          xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
             -configuration Release -sdk iphoneos -arch arm64 \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos" build
