@@ -360,6 +360,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var startupHintGeneration = UUID()
     private let connectionHelp = UILabel()
     private let logView = UITextView()
+    private let debugModeSwitch = UISwitch()
     private let videoSurface = H264Surface()
     private let inlineVideoContainer = UIView()
     private var inlineVideoConstraints: [NSLayoutConstraint] = []
@@ -3144,9 +3145,13 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         log("实时日志上传已\(logUploadSwitch.isOn ? "开启" : "关闭")")
     }
     private func log(_ message: String) {
+        log(message, completion: nil)
+    }
+
+    private func log(_ message: String, completion: (() -> Void)?) {
         // 任何后台线程的日志都必须回到主线程，否则会触发「layout engine 在后台线程被修改」崩溃。
         guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in self?.log(message) }
+            DispatchQueue.main.async { [weak self] in self?.log(message, completion: completion) }
             return
         }
         let timestamp = logClock.string(from: Date())
@@ -3155,7 +3160,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             logView.text = lines.joined(separator: "\n")
             if !logView.text.isEmpty { logView.scrollRangeToVisible(NSRange(location: logView.text.utf16.count - 1, length: 1)) }
         }
-        LocalDiagnosticLog.append("\(timestamp)  \(message)")
+        LocalDiagnosticLog.append("\(timestamp)  \(message)", completion: completion)
         LogUploader.shared.append("\(timestamp)  \(message)")
         NSLog("[CarWithin] %@", message)
     }
@@ -3217,6 +3222,8 @@ extension ReceiverViewController {
         autoRestartSwitch.isOn = defaults.object(forKey: "autoRestart") as? Bool ?? false
         showTouchesSwitch.isOn = defaults.bool(forKey: "showTouches")
         carButtonSwitch.isOn = defaults.object(forKey: "carButton") as? Bool ?? true
+        debugModeSwitch.isOn = LocalDiagnosticLog.isDebugModeEnabled
+        debugModeSwitch.addTarget(self, action: #selector(debugModeChanged), for: .valueChanged)
         logUploadSwitch.isOn = LogUploader.isOn
         logUploadSwitch.isEnabled = LogUploader.isAvailable
         logUploadSwitch.addTarget(self, action: #selector(logUploadChanged), for: .valueChanged)
