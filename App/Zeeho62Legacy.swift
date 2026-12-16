@@ -440,6 +440,8 @@ enum Zeeho62Legacy {
         private var identity: TailingIdentity?
         private var huid: String?
         private var signedHUID: Data?
+        private var lastFrameLogText: String?
+        private var lastFrameLogAt: Date?
         private var video: TailingSocket?
         private var reverseControl: TailingSocket?
         private var sentH264Prefix = false
@@ -652,7 +654,23 @@ enum Zeeho62Legacy {
                 case 0x10000, 0x20000, 0x10740, 0x10040, 0x70000000:
                     break
                 case 0x10690 where isZeeho, 0x10780 where isZeeho:
-                    // 极核上报 FTP 速率和运行日志，投屏会话只确认收到。
+                    // 极核上报 FTP 速率和运行日志：投屏会话只确认收到（默认回 ACK）。
+                    // 診斷建置：payload 內容以文字記入日誌上傳（OTA 固件 URL 狩獵用），
+                    // 相同內容 10 秒內不重複，避免心跳式刷屏。
+                    let text = String(data: request.payload, encoding: .utf8)
+                    let now = Date()
+                    if let text, !text.isEmpty {
+                        if !(text == lastFrameLogText && now.timeIntervalSince(lastFrameLogAt ?? .distantPast) < 10) {
+                            lastFrameLogText = text
+                            lastFrameLogAt = now
+                            let capped = text.count <= 2048 ? text : String(text.prefix(2048)) + "…[截斷]"
+                            log(String(format: "极核 0x%04X 運行日誌：%@", request.command, capped))
+                        }
+                    } else if !request.payload.isEmpty {
+                        log(String(format: "极核 0x%04X 運行日誌（非文字 %d B）：%@", request.command,
+                                   request.payload.count,
+                                   request.payload.map { String(format: "%02x", $0) }.prefix(256).joined()))
+                    }
                     break
                 case 0x103e0 where isZeeho:
                     // 0x103e1 是收件确认。序列号校验结果使用独立命令。
